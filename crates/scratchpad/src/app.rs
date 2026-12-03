@@ -7,7 +7,7 @@ use gpui::{
     App, Application, Bounds, DisplayId, Pixels, Size, TitlebarOptions, WindowBounds, WindowHandle,
     WindowOptions, point, prelude::*, px, size,
 };
-use scratchpad_core::{Config, RecoveryStore, default_config_path};
+use scratchpad_core::{Config, RecoveryStore, default_config_path, default_notepad_tab_dir};
 
 use crate::app_window::AppWindow;
 use crate::notes::NotesLocation;
@@ -22,6 +22,10 @@ const NOTES_DIR_ENV: &str = "SCRATCHPAD_NOTES_DIR";
 /// Overrides where the config file and recovery snapshots live, so a trial run (or a manual
 /// test) never touches the user's own settings. See ADR 0082.
 const CONFIG_DIR_ENV: &str = "SCRATCHPAD_CONFIG_DIR";
+/// Overrides the Notepad tab folder that unsaved tabs are imported from (ADR 0191), e.g. to try
+/// the import on copies. With `SCRATCHPAD_CONFIG_DIR` set and this not, there is none, so a trial
+/// run never offers to bring the user's own Notepad tabs into its scratch folder.
+const NOTEPAD_DIR_ENV: &str = "SCRATCHPAD_NOTEPAD_DIR";
 
 /// Where the app keeps its files. [`run`] uses the platform's folders; tests use temp folders.
 #[derive(Clone, Debug)]
@@ -33,6 +37,9 @@ pub struct Storage {
     pub config_path: Option<PathBuf>,
     /// The folder for crash recovery snapshots. `None` turns recovery off.
     pub recovery_dir: Option<PathBuf>,
+    /// Notepad's tab folder, whose unsaved tabs the app offers to import (ADR 0191). `None`
+    /// turns the import off; tests point it at a temp folder, never at the user's Notepad.
+    pub notepad_tab_dir: Option<PathBuf>,
     /// Watch the notes folder for changes by other programs. Tests turn this off and pass
     /// events to [`Session::disk_events`](crate::session::Session::disk_events) themselves.
     pub watch: bool,
@@ -60,6 +67,11 @@ pub fn run() {
         notes_dir_overridden: notes_dir_env.is_some(),
         notes: NotesLocation::new(notes_dir(notes_dir_env, &config)),
         config_path,
+        notepad_tab_dir: match env_var(NOTEPAD_DIR_ENV) {
+            Some(dir) => Some(PathBuf::from(dir)),
+            None if config_dir.is_some() => None,
+            None => default_notepad_tab_dir(),
+        },
         recovery_dir: match config_dir {
             Some(dir) => Some(dir.join("recovery")),
             None => RecoveryStore::default_dir(),

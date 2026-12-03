@@ -46,7 +46,7 @@ with every new ADR.
 | [0072](0072-markdown-shortcuts-tasks-and-links.md) | Markdown shortcuts, task boxes and links | Accepted; amended by 0188 |
 | [0080](0080-a-small-settings-panel.md) | A small settings panel with two settings | Accepted |
 | [0081](0081-changing-the-notes-folder.md) | Changing the notes folder | Accepted; amended by 0145 |
-| [0082](0082-config-dir-override.md) | SCRATCHPAD_CONFIG_DIR keeps trial runs away from the user's settings | Accepted |
+| [0082](0082-config-dir-override.md) | SCRATCHPAD_CONFIG_DIR keeps trial runs away from the user's settings | Accepted; amended by 0191 |
 | [0090](0090-app-icon-and-executable-resources.md) | App icon and executable resources | Accepted |
 | [0091](0091-per-user-msi-installer.md) | Per-user MSI installer built with WiX | Accepted |
 | [0092](0092-file-associations-deferred.md) | File associations are deferred until the app opens file arguments | Accepted; amended by 0145, 0095 |
@@ -71,7 +71,7 @@ with every new ADR.
 | [0145](0145-files-from-outside-the-notes-folder.md) | Files from outside the notes folder are edited in place like notes | Accepted |
 | [0146](0146-save-as.md) | Save As writes the text to a chosen file and goes on editing that file | Accepted |
 | [0147](0147-plain-text-files.md) | Files not named like Markdown are edited as plain text | Accepted |
-| [0150](0150-an-in-window-menu-bar.md) | An in-window menu bar whose keys come from the keymap | Accepted; amended by 0170, 0175, 0180, 0185, 0190 |
+| [0150](0150-an-in-window-menu-bar.md) | An in-window menu bar whose keys come from the keymap | Accepted; amended by 0170, 0175, 0180, 0185, 0190, 0191 |
 | [0155](0155-recovery-snapshots-belong-to-their-instance.md) | Recovery snapshots belong to the instance that wrote them | Accepted |
 | [0160](0160-pinned-notes.md) | Notes can be pinned to a section above the date groups | Accepted |
 | [0170](0170-spell-checking-with-the-system-checker.md) | Spell checking with the system's checker | Accepted; amends 0001 and 0150; amended by 0175, 0180, 0190 |
@@ -82,3 +82,4 @@ with every new ADR.
 | [0187](0187-bare-addresses-are-links.md) | Bare web and e-mail addresses are links, found in text without changing it | Accepted; amends 0040 and 0041; amended by 0190 |
 | [0188](0188-wikilinks-to-pages-in-the-same-folder.md) | Wikilinks to pages in the same folder | Accepted; amends 0072 and 0185; amended by 0190 |
 | [0190](0190-highlights-math-and-emoji-shortcodes.md) | Highlights, math and emoji shortcodes; View > Markdown Extensions | Accepted; amends 0040, 0150, 0170, 0180, 0185, 0187 and 0188 |
+| [0191](0191-importing-notepads-unsaved-tabs.md) | Notepad's unsaved tabs can be imported as notes, offered once at startup | Accepted; amends 0082 and 0150 |

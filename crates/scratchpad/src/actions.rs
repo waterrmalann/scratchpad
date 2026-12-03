@@ -92,6 +92,9 @@ actions!(
         /// Write the open note or file to another file and go on editing that one
         /// (File > Save As).
         SaveAs,
+        /// Bring Notepad's unsaved tabs in as notes, after asking (File > Import from Notepad,
+        /// ADR 0191). No key.
+        ImportFromNotepad,
     ]
 );
 

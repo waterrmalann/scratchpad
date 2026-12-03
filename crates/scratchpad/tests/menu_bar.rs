@@ -82,6 +82,7 @@ fn each_menu_lists_its_commands_with_the_keys_from_the_keymap(cx: &mut TestAppCo
             "Open\u{2026} Ctrl+O",
             "Save Ctrl+S",
             "Save as\u{2026} Ctrl+Shift+S",
+            "Import from Notepad\u{2026}",
             "Settings Ctrl+,",
             "Exit Ctrl+Q",
         ]

@@ -99,6 +99,10 @@ pub struct Config {
     pub markdown_math: Option<bool>,
     #[serde(deserialize_with = "or_default")]
     pub markdown_emoji_shortcodes: Option<bool>,
+    /// The app has looked for unsaved Notepad tabs to offer, and offered any it found, so it
+    /// does not offer them at startup again (ADR 0191). File > Import from Notepad still does.
+    #[serde(deserialize_with = "or_default")]
+    pub notepad_import_offered: bool,
 }
 
 impl Config {

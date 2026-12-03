@@ -73,6 +73,8 @@ pub fn storage(notes_dir: &Path, data_dir: &Path) -> Storage {
         notes_dir_overridden: false,
         config_path: Some(data_dir.join("config.json")),
         recovery_dir: Some(data_dir.join("recovery")),
+        // Never the user's own Notepad tabs.
+        notepad_tab_dir: None,
         watch: false,
     }
 }

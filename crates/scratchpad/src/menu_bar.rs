@@ -23,7 +23,8 @@ use crate::actions::view::{
     ZoomOut, markdown_toggles,
 };
 use crate::actions::{
-    NewNote, OpenFile, OpenSettings, Quit, SaveAs, SaveNote, ToggleSidebar, ToggleStatusBar,
+    ImportFromNotepad, NewNote, OpenFile, OpenSettings, Quit, SaveAs, SaveNote, ToggleSidebar,
+    ToggleStatusBar,
 };
 use crate::editor_view::EditorView;
 use crate::find_bar::{FindInNote, FindNext, FindPrevious, ReplaceInNote};
@@ -241,6 +242,8 @@ impl MenuBar {
                 item("Open\u{2026}", OpenFile).into(),
                 item("Save", SaveNote).into(),
                 item("Save as\u{2026}", SaveAs).into(),
+                Entry::Separator,
+                item("Import from Notepad\u{2026}", ImportFromNotepad).into(),
                 Entry::Separator,
                 item("Settings", OpenSettings).into(),
                 Entry::Separator,

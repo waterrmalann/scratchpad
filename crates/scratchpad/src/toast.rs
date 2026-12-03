@@ -1,5 +1,6 @@
 //! A transient message at the bottom of the window for errors the user should know about but
-//! that need no decision, e.g. `Could not rename "Ideas". Access is denied.` (PLAN §56).
+//! that need no decision, e.g. `Could not rename "Ideas". Access is denied.` (PLAN §56), and
+//! now and then the outcome of a command, e.g. `Imported 12 notes from Notepad.`
 //! See ADR 0054.
 //!
 //! One message at a time: a new one replaces the current one. It disappears after
@@ -26,6 +27,17 @@ impl Global for Toast {}
 pub fn show_error(message: impl Into<SharedString>, cx: &mut App) {
     let message = message.into();
     tracing::warn!(%message, "showing error");
+    show(message, cx);
+}
+
+/// Shows `message`, which reports something that went well, replacing any message shown.
+pub fn show_message(message: impl Into<SharedString>, cx: &mut App) {
+    let message = message.into();
+    tracing::info!(%message, "showing message");
+    show(message, cx);
+}
+
+fn show(message: SharedString, cx: &mut App) {
     let timer = cx.background_executor().timer(TOAST_DURATION);
     let dismiss = cx.spawn(async move |cx| {
         timer.await;

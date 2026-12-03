@@ -39,6 +39,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 - **Note list** — Newest first and grouped by date, with search over titles and contents (`Ctrl+P`). Rename in place, delete to the Recycle Bin after a confirmation.
 - **Pinned notes** — Right-click a note and choose Pin to keep it in a Pinned section above the date groups. Pins survive renames and restarts.
 - **Open anything** — `Ctrl+O` or `scratchpad.exe <file>` edits any text file in place. Save as writes a copy and carries on editing it.
+- **Bring over Notepad's tabs** — On first start, Scratchpad offers to turn Notepad's unsaved tabs into notes, each dated when it was last changed. Notepad keeps its own copy. File > Import from Notepad does it again at any time, skipping tabs that are already notes.
 
 **Saving and safety**
 

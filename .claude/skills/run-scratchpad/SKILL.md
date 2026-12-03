@@ -17,6 +17,8 @@ SCRATCHPAD_NOTES_DIR="$S/notes" SCRATCHPAD_CONFIG_DIR="$S/config" \
   ./target/debug/scratchpad.exe "$S/notes/Demo.md"   # run_in_background
 ```
 
+With `SCRATCHPAD_CONFIG_DIR` set, the Notepad import (ADR 0191) has no folder, so it never offers the user's own Notepad tabs. To try it, copy the `*.bin` files from `%LOCALAPPDATA%\Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\TabState` into `$S/tabs` (after asking the user: they hold their unsaved text) and add `SCRATCHPAD_NOTEPAD_DIR="$S/tabs"`.
+
 ## Drive
 
 - **Access:** call `request_access` with the full path `<repo>\target\debug\scratchpad.exe`. The name "Scratchpad" grants the *installed* copy, and the debug window stays masked.

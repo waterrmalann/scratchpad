@@ -1,3 +1,5 @@
+mod notepad_import;
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -117,6 +119,10 @@ pub struct AppWindow {
     pending_pages: HashSet<String>,
     /// Counts Ctrl+clicks on wikilinks; only the page of the latest one opens.
     page_requests: u64,
+    /// Notepad's tab folder, to import unsaved tabs from (ADR 0191).
+    notepad_tab_dir: Option<PathBuf>,
+    /// Looking for, offering or importing Notepad's tabs.
+    notepad_import: Option<Task<()>>,
 }
 
 /// The settings panel while it is shown.
@@ -303,6 +309,9 @@ impl AppWindow {
             this.update(cx, |this, cx| this.save_all(cx)).ok();
             true
         });
+        cx.defer_in(window, |this, window, cx| {
+            this.offer_notepad_import(window, cx)
+        });
 
         Self {
             focus_handle,
@@ -324,6 +333,8 @@ impl AppWindow {
             pages_task: None,
             pending_pages: HashSet::new(),
             page_requests: 0,
+            notepad_tab_dir: storage.notepad_tab_dir,
+            notepad_import: None,
         }
     }
 
@@ -891,6 +902,7 @@ impl Render for AppWindow {
             }))
             .on_action(cx.listener(Self::open_file))
             .on_action(cx.listener(Self::save_as))
+            .on_action(cx.listener(Self::import_from_notepad))
             .on_action(
                 cx.listener(|this, _: &OpenFileMenu, window, cx| this.open_menu(0, window, cx)),
             )

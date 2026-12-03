@@ -55,6 +55,7 @@ fn save_and_load_round_trip_every_field() {
         markdown_highlights: Some(false),
         markdown_math: Some(true),
         markdown_emoji_shortcodes: None,
+        notepad_import_offered: true,
     };
 
     config.save(&path).unwrap();
@@ -104,6 +105,7 @@ fn loads_the_documented_file_format() {
             "markdown_highlights": false,
             "markdown_math": true,
             "markdown_emoji_shortcodes": 1,
+            "notepad_import_offered": true,
             "from_the_future": [1, 2, 3]
         }"#,
     );
@@ -139,6 +141,7 @@ fn loads_the_documented_file_format() {
             markdown_highlights: Some(false),
             markdown_math: Some(true),
             markdown_emoji_shortcodes: None,
+            notepad_import_offered: true,
         }
     );
 }
