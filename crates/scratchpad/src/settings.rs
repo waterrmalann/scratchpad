@@ -47,6 +47,13 @@ pub fn pinned_notes(cx: &App) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Files opened with File > Open lately, most recent first (ADR 0192).
+pub fn recent_files(cx: &App) -> Vec<PathBuf> {
+    cx.try_global::<Settings>()
+        .map(|settings| settings.config.recent_files.clone())
+        .unwrap_or_default()
+}
+
 /// The config file, if settings are kept between runs.
 pub fn path(cx: &App) -> Option<&Path> {
     cx.global::<Settings>().path.as_deref()

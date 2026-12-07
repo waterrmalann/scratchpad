@@ -67,6 +67,10 @@ pub struct Config {
     /// again instead of `last_opened_note` while it exists.
     #[serde(deserialize_with = "or_default")]
     pub last_opened_file: Option<PathBuf>,
+    /// Files opened with File > Open lately, most recent first; the sidebar offers them again
+    /// (ADR 0192).
+    #[serde(deserialize_with = "or_default")]
+    pub recent_files: Vec<PathBuf>,
     /// Notes pinned to the top of the sidebar, in every notes folder the user has used.
     #[serde(deserialize_with = "or_default")]
     pub pinned_notes: Vec<PathBuf>,

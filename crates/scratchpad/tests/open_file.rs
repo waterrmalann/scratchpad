@@ -1,5 +1,6 @@
 //! File > Open (Ctrl+O): files from outside the notes folder are edited in place with the same
-//! guarantees as notes, plain text files without Markdown styling (ADRs 0145, 0147).
+//! guarantees as notes, plain text files without Markdown styling (ADRs 0145, 0147). Files opened
+//! lately stay in the sidebar (ADR 0192).
 
 mod common;
 
@@ -100,6 +101,17 @@ fn report(event: NoteEvent, root: &Entity<AppWindow>, cx: &mut VisualTestContext
     let session = common::session(root, cx);
     session.update(cx, |session, cx| session.disk_events(vec![event], cx));
     cx.run_until_parked();
+}
+
+fn recent_files(root: &Entity<AppWindow>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
+    let notes = common::notes(root, cx);
+    notes.read_with(cx, |notes, _| {
+        notes
+            .recent_files()
+            .into_iter()
+            .map(Path::to_path_buf)
+            .collect()
+    })
 }
 
 fn file_names(dir: &Path) -> Vec<String> {
@@ -510,4 +522,90 @@ fn the_status_bar_describes_the_open_file(cx: &mut TestAppContext) {
 
     click("note:Ideas", cx);
     assert_eq!(status(cx), ("Unix (LF)", "UTF-8"));
+}
+
+#[gpui::test]
+fn a_file_left_for_a_note_stays_in_the_sidebar_and_opens_again(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let log = folders.file("log.txt", b"start");
+    let (root, cx) = folders.open(cx);
+    open_file(&log, cx);
+    cx.simulate_keystrokes("ctrl-end");
+    cx.simulate_input(" typed");
+
+    click("note:Ideas", cx);
+    assert_eq!(selection(&root, cx), Selection::Note(folders.ideas()));
+    // Not open any more, but still offered. (GPUI keeps the bounds of elements no longer
+    // drawn, so the model says what is shown.)
+    assert_eq!(recent_files(&root, cx), std::slice::from_ref(&log));
+
+    click("file:log.txt", cx);
+    assert_eq!(selection(&root, cx), Selection::File(log.clone()));
+    assert_eq!(editor_text(&root, cx), "start typed");
+    assert!(cx.debug_bounds("open-file").is_some());
+    // Never one of the notes.
+    assert_eq!(listed(&root, cx), [folders.ideas()]);
+}
+
+#[gpui::test]
+fn recent_files_are_newest_first_limited_and_kept_across_restarts(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let files: Vec<PathBuf> = (1..=7)
+        .map(|n| folders.file(&format!("{n}.txt"), format!("file {n}").as_bytes()))
+        .collect();
+    let (root, cx) = folders.open(cx);
+    for file in &files {
+        open_file(file, cx);
+    }
+    // Opening one again moves it to the top.
+    open_file(&files[3], cx);
+    let expected = [&files[3], &files[6], &files[5], &files[4], &files[2]];
+    assert_eq!(recent_files(&root, cx).iter().collect::<Vec<_>>(), expected);
+    click("note:Ideas", cx);
+    common::close(cx);
+
+    fs::remove_file(&files[5]).unwrap();
+    let (root, cx) = folders.open(cx);
+    assert_eq!(selection(&root, cx), Selection::Note(folders.ideas()));
+    assert_eq!(
+        recent_files(&root, cx).iter().collect::<Vec<_>>(),
+        [&files[3], &files[6], &files[4], &files[2]],
+        "a deleted file is not offered again"
+    );
+    assert!(cx.debug_bounds("file:4.txt").is_some());
+}
+
+#[gpui::test]
+fn a_recent_file_can_be_taken_off_the_list_but_the_open_one_stays(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let log = folders.file("log.txt", b"log");
+    let todo = folders.file("todo.txt", b"todo");
+    let (root, cx) = folders.open(cx);
+    open_file(&log, cx);
+    open_file(&todo, cx);
+
+    click("forget-file:log.txt", cx);
+
+    assert_eq!(recent_files(&root, cx), std::slice::from_ref(&todo));
+    assert_eq!(selection(&root, cx), Selection::File(todo.clone()));
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "log",
+        "the file itself is kept"
+    );
+}
+
+#[gpui::test]
+fn a_recent_file_that_cannot_be_read_is_taken_off_the_list(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let log = folders.file("log.txt", b"log");
+    let (root, cx) = folders.open(cx);
+    open_file(&log, cx);
+    click("note:Ideas", cx);
+
+    fs::remove_file(&log).unwrap();
+    click("file:log.txt", cx);
+
+    assert_eq!(selection(&root, cx), Selection::Note(folders.ideas()));
+    assert_eq!(recent_files(&root, cx), Vec::<PathBuf>::new());
 }

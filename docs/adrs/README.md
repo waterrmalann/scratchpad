@@ -68,7 +68,7 @@ with every new ADR.
 | [0137](0137-notepad-style-status-bar.md) | A Notepad-style status bar | Accepted |
 | [0140](0140-replace-in-the-find-bar.md) | Replace in the find bar | Accepted |
 | [0141](0141-go-to-line.md) | Go to line | Accepted |
-| [0145](0145-files-from-outside-the-notes-folder.md) | Files from outside the notes folder are edited in place like notes | Accepted |
+| [0145](0145-files-from-outside-the-notes-folder.md) | Files from outside the notes folder are edited in place like notes | Accepted; amended by 0192 |
 | [0146](0146-save-as.md) | Save As writes the text to a chosen file and goes on editing that file | Accepted |
 | [0147](0147-plain-text-files.md) | Files not named like Markdown are edited as plain text | Accepted |
 | [0150](0150-an-in-window-menu-bar.md) | An in-window menu bar whose keys come from the keymap | Accepted; amended by 0170, 0175, 0180, 0185, 0190, 0191 |
@@ -83,3 +83,4 @@ with every new ADR.
 | [0188](0188-wikilinks-to-pages-in-the-same-folder.md) | Wikilinks to pages in the same folder | Accepted; amends 0072 and 0185; amended by 0190 |
 | [0190](0190-highlights-math-and-emoji-shortcodes.md) | Highlights, math and emoji shortcodes; View > Markdown Extensions | Accepted; amends 0040, 0150, 0170, 0180, 0185, 0187 and 0188 |
 | [0191](0191-importing-notepads-unsaved-tabs.md) | Notepad's unsaved tabs can be imported as notes, offered once at startup | Accepted; amends 0082 and 0150 |
+| [0192](0192-recently-opened-files-in-the-sidebar.md) | Recently opened files stay in the sidebar | Accepted; amends 0145 |

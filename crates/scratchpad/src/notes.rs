@@ -1,6 +1,6 @@
 //! The notes shown in the sidebar: the folder, the note list, which note (or file from outside
-//! the folder) is open, the new note that has not been saved yet and the note search. See ADRs
-//! 0050 and 0145.
+//! the folder) is open, the files opened lately, the new note that has not been saved yet and the
+//! note search. See ADRs 0050, 0145 and 0192.
 //!
 //! Views and the editor integration react to [`NotesEvent`]s; they never touch the folder
 //! directly, so the list always matches what is on disk.
@@ -17,6 +17,9 @@ use scratchpad_core::{
 };
 
 use crate::{settings, toast};
+
+/// How many files opened with File > Open the sidebar keeps (ADR 0192).
+pub const RECENT_FILES_MAX: usize = 5;
 
 /// Where notes live and how they are deleted.
 #[derive(Clone, Debug)]
@@ -117,6 +120,9 @@ pub struct Notes {
     selection: Selection,
     /// Notes of this folder pinned to the top of the list, in the order they were pinned.
     pinned: Vec<PathBuf>,
+    /// Files opened with File > Open, most recent first, at most [`RECENT_FILES_MAX`]. Kept in
+    /// the settings for every notes folder.
+    recent_files: Vec<PathBuf>,
     /// The id of the most recent draft.
     last_draft: u64,
     /// Shown instead of the open note's file name while its title line has been edited but
@@ -162,6 +168,7 @@ impl Notes {
             changes: 0,
             selection: Selection::None,
             pinned: Vec::new(),
+            recent_files: settings::recent_files(cx),
             last_draft: 0,
             open_title: None,
             open_after_listing: true,
@@ -189,16 +196,20 @@ impl Notes {
 
     fn open_folder(&mut self, reopen: Vec<PathBuf>, cx: &mut Context<Self>) {
         let location = self.location.clone();
+        let recent = self.recent_files.clone();
         let opening = cx.background_spawn(async move {
             let store = location.open()?;
             let reopen = reopen.into_iter().find(|path| path.is_file());
-            scratchpad_core::Result::Ok((store, reopen))
+            // Files deleted since are not offered again.
+            let gone: Vec<PathBuf> = recent.into_iter().filter(|path| !path.is_file()).collect();
+            scratchpad_core::Result::Ok((store, reopen, gone))
         });
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
             let opened = opening.await;
             this.update(cx, |this, cx| match opened {
-                Ok((store, reopen)) => {
+                Ok((store, reopen, gone)) => {
                     this.store = Some(store);
+                    this.recent_files.retain(|path| !gone.contains(path));
                     if let Some(path) = reopen {
                         this.open_file(&path, cx);
                     }
@@ -402,6 +413,7 @@ impl Notes {
     /// be read is closed, and the newest note opens.
     pub fn forget(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.selection == Selection::File(path.to_owned()) {
+            self.forget_recent_file(path, cx);
             self.selection = Selection::None;
             // Before the first listing, it opens the newest note.
             self.open_after_listing = !self.loaded;
@@ -515,6 +527,7 @@ impl Notes {
         if matches!(&self.selection, Selection::File(open) if open == path) {
             return;
         }
+        self.remember_file(path);
         self.selection = Selection::File(path.to_owned());
         self.open_after_listing = false;
         self.open_title = None;
@@ -548,9 +561,42 @@ impl Notes {
             self.note_saved(note, cx);
             Selection::Note(path)
         } else {
+            self.remember_file(&note.path);
             Selection::File(note.path)
         };
         cx.notify();
+    }
+
+    /// Puts `path` first among the files opened lately.
+    fn remember_file(&mut self, path: &Path) {
+        self.recent_files.retain(|recent| !same_file(recent, path));
+        self.recent_files.insert(0, path.to_owned());
+        self.recent_files.truncate(RECENT_FILES_MAX);
+    }
+
+    /// Every file opened lately, as the settings keep them: also those that are notes of this
+    /// folder, which another folder lists as files again.
+    pub fn remembered_files(&self) -> &[PathBuf] {
+        &self.recent_files
+    }
+
+    /// The files opened lately that the sidebar offers, most recent first: the open one, if any,
+    /// and others that are not notes of this folder, which the list shows instead.
+    pub fn recent_files(&self) -> Vec<&Path> {
+        self.recent_files
+            .iter()
+            .filter(|path| self.note_path(path).is_none())
+            .map(PathBuf::as_path)
+            .collect()
+    }
+
+    /// Takes `path` off the files opened lately. The open file stays open.
+    pub fn forget_recent_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let count = self.recent_files.len();
+        self.recent_files.retain(|recent| !same_file(recent, path));
+        if self.recent_files.len() != count {
+            cx.notify();
+        }
     }
 
     /// Starts a new note in memory and asks for it to be opened. Nothing is written until

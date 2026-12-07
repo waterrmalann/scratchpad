@@ -17,9 +17,9 @@ use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, ElementId, Entity,
     EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, ScrollStrategy, Stateful, StyledText,
-    Subscription, UniformListScrollHandle, Window, anchored, deferred, div, prelude::*, px,
-    uniform_list,
+    MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, ScrollStrategy, SharedString,
+    Stateful, StyledText, Subscription, UniformListScrollHandle, Window, anchored, deferred, div,
+    prelude::*, px, uniform_list,
 };
 use scratchpad_core::{DateGroup, Note, local_date};
 
@@ -44,7 +44,11 @@ const ROW_HEIGHT: Pixels = px(46.);
 /// Segoe MDL2 Assets glyphs; plain text elsewhere.
 const ADD_ICON: &str = if cfg!(windows) { "\u{E710}" } else { "+" };
 const SEARCH_ICON: &str = if cfg!(windows) { "\u{E721}" } else { "" };
-const CLEAR_ICON: &str = if cfg!(windows) { "\u{E8BB}" } else { "\u{00D7}" };
+const CLEAR_ICON: &str = if cfg!(windows) {
+    "\u{E8BB}"
+} else {
+    "\u{00D7}"
+};
 /// The button Windows apps show and hide their navigation pane with (GlobalNavigationButton).
 const SIDEBAR_ICON: &str = if cfg!(windows) { "\u{E700}" } else { "=" };
 
@@ -722,29 +726,114 @@ impl Sidebar {
             })
     }
 
-    /// The file from outside the notes folder while it is open, above the list that does not
-    /// hold it, with its folder for a second line (ADR 0145).
-    fn render_open_file(
+    /// The files opened with File > Open lately, above the list that does not hold them, each
+    /// with its folder for a second line (ADRs 0145, 0192). The open one is highlighted; the
+    /// others open on a click and can be taken off with their remove button.
+    fn render_open_files(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let Selection::File(path) = self.notes.read(cx).selection() else {
-            return None;
+        let notes = self.notes.read(cx);
+        let open = match notes.selection() {
+            Selection::File(path) => Some(path.clone()),
+            _ => None,
         };
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        let folder = path.parent().unwrap_or(path);
+        let mut files: Vec<PathBuf> = notes
+            .recent_files()
+            .into_iter()
+            .filter(|path| Some(*path) != open.as_deref())
+            .map(Path::to_path_buf)
+            .collect();
+        // The open file comes first, even if it was taken off the list.
+        files.splice(0..0, open.clone());
+        if files.is_empty() {
+            return None;
+        }
         let theme = cx.theme().clone();
-        let row = list_row(
-            "open-file",
-            name.to_string_lossy().into_owned(),
-            folder.to_string_lossy().into_owned(),
-            Some(self.selection_color(window, cx)),
-            false,
-            &theme,
-        )
-        .debug_selector(|| "open-file".into())
-        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SidebarEvent::FocusEditor)));
+        let selection_color = self.selection_color(window, cx);
+        let rows = files.into_iter().map(|path| {
+            let name = path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned();
+            let folder = path
+                .parent()
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            if open.as_ref() == Some(&path) {
+                return list_row(
+                    "open-file",
+                    name,
+                    folder,
+                    Some(selection_color),
+                    false,
+                    &theme,
+                )
+                .debug_selector(|| "open-file".into())
+                .on_click(
+                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SidebarEvent::FocusEditor)),
+                )
+                .into_any_element();
+            }
+            let group = SharedString::from(format!("recent-file-group:{}", path.display()));
+            let remove_path = path.clone();
+            list_row(
+                ElementId::Name(format!("recent-file:{}", path.display()).into()),
+                name.clone(),
+                folder,
+                None,
+                false,
+                &theme,
+            )
+            .relative()
+            .group(group.clone())
+            .debug_selector({
+                let name = name.clone();
+                move || format!("file:{name}")
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.notes
+                    .update(cx, |notes, cx| notes.open_file(&path, cx));
+                cx.emit(SidebarEvent::NoteChosen);
+            }))
+            .child(
+                div()
+                    .id(ElementId::Name(
+                        format!("forget-file:{}", remove_path.display()).into(),
+                    ))
+                    .debug_selector(move || format!("forget-file:{name}"))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(16.))
+                    .my_auto()
+                    .size(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_sm()
+                    .font_family(typography::ICON_FONT_FAMILY)
+                    .text_size(px(9.))
+                    // Shown while the row is hovered, yet always there to click (and for tests).
+                    // Opacity, as a hover's text color does not reach the glyph.
+                    .text_color(theme.muted)
+                    .opacity(0.)
+                    .cursor_pointer()
+                    .group_hover(group, |style| style.opacity(1.))
+                    .hover(|style| style.bg(theme.foreground.opacity(0.08)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.notes
+                            .update(cx, |notes, cx| notes.forget_recent_file(&remove_path, cx));
+                        // Not the row's own click handler.
+                        cx.stop_propagation();
+                    }))
+                    .child(CLEAR_ICON),
+            )
+            .into_any_element()
+        });
         Some(
             div()
                 .child(
@@ -755,9 +844,9 @@ impl Sidebar {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.muted)
-                        .child("Opened File"),
+                        .child("Files"),
                 )
-                .child(row),
+                .children(rows),
         )
     }
 
@@ -1057,7 +1146,7 @@ impl Render for Sidebar {
                     )
                     .child("New Note"),
             )
-            .children(self.render_open_file(window, cx))
+            .children(self.render_open_files(window, cx))
             .child(
                 div()
                     .id("note-list")

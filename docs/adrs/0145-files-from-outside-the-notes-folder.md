@@ -1,6 +1,6 @@
 # 0145. Files from outside the notes folder are edited in place like notes
 Date: 2026-10-09
-Status: Accepted
+Status: Accepted; amended by 0192
 
 ## Context
 Notepad parity asks for File > Open (Ctrl+O): any text file, wherever it is. The note session
@@ -37,4 +37,5 @@ get: names follow the first line (ADR 0061) and the sidebar lists the folder's `
 - A multi-GB or binary file is read whole (ADR 0120); binary files open read-only (not UTF-8).
 - A note reached through another spelling of the folder (8.3 name, junction, `\\?\`) opens as
   an external document: edited in place, not renamed, still through the one queue.
-- No tabs, recent files or multiple documents: one document is open, as before.
+- No tabs or multiple documents: one document is open, as before. (Recently opened files are
+  listed in the sidebar since ADR 0192.)

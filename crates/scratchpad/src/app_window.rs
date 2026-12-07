@@ -457,12 +457,15 @@ impl AppWindow {
         !self.pending_pages.is_empty()
     }
 
-    /// Writes the pinned notes to the settings, keeping the pins of other folders.
+    /// Writes the pinned notes to the settings, keeping the pins of other folders, and the files
+    /// opened lately (ADR 0192).
     fn remember_pins(&self, cx: &mut Context<Self>) {
         let notes = self.notes.read(cx);
         let dir = notes.location().dir.clone();
         let pinned = notes.pinned().to_vec();
+        let recent_files = notes.remembered_files().to_vec();
         settings::update(cx, |config| {
+            config.recent_files = recent_files;
             config
                 .pinned_notes
                 .retain(|path| path.parent() != Some(dir.as_path()));
