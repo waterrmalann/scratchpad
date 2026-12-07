@@ -311,10 +311,9 @@ impl<'a> Reader<'a> {
     fn utf16_units(&mut self) -> std::result::Result<Vec<u16>, &'static str> {
         let len = usize::try_from(self.uleb()?).map_err(|_| "text too long")?;
         let bytes = self.take(len.checked_mul(2).ok_or("text too long")?)?;
-        Ok(bytes
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-            .collect())
+        // `len * 2` bytes: no remainder.
+        let (units, _) = bytes.as_chunks::<2>();
+        Ok(units.iter().map(|&unit| u16::from_le_bytes(unit)).collect())
     }
 
     fn utf16(&mut self) -> std::result::Result<String, &'static str> {
