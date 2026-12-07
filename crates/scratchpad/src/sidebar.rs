@@ -44,6 +44,7 @@ const ROW_HEIGHT: Pixels = px(46.);
 /// Segoe MDL2 Assets glyphs; plain text elsewhere.
 const ADD_ICON: &str = if cfg!(windows) { "\u{E710}" } else { "+" };
 const SEARCH_ICON: &str = if cfg!(windows) { "\u{E721}" } else { "" };
+const CLEAR_ICON: &str = if cfg!(windows) { "\u{E8BB}" } else { "\u{00D7}" };
 /// The button Windows apps show and hide their navigation pane with (GlobalNavigationButton).
 const SIDEBAR_ICON: &str = if cfg!(windows) { "\u{E700}" } else { "=" };
 
@@ -689,6 +690,36 @@ impl Sidebar {
                     .child(SEARCH_ICON),
             )
             .child(div().flex_1().min_w_0().child(self.search.clone()))
+            .when(!self.search.read(cx).text().is_empty(), |field| {
+                field.child(
+                    div()
+                        .id("search-clear")
+                        .debug_selector(|| "search-clear".into())
+                        .flex_none()
+                        .size(px(18.))
+                        .mr(px(-4.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_sm()
+                        .font_family(typography::ICON_FONT_FAMILY)
+                        .text_size(px(9.))
+                        .text_color(theme.muted)
+                        .cursor_pointer()
+                        .hover(|style| {
+                            style
+                                .bg(theme.foreground.opacity(0.08))
+                                .text_color(theme.foreground)
+                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.search.update(cx, |search, cx| search.set_text("", cx));
+                            window.focus(&this.search.focus_handle(cx));
+                            // Not the field's own click handler.
+                            cx.stop_propagation();
+                        }))
+                        .child(CLEAR_ICON),
+                )
+            })
     }
 
     /// The file from outside the notes folder while it is open, above the list that does not
