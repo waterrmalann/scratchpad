@@ -224,7 +224,10 @@ fn shift_tab_gives_an_item_the_marker_of_the_list_it_moves_to() {
         nest("1. a\n   - b\n   - |\n2. c", false).as_deref(),
         Some("1. a\n   - b\n2. |\n3. c")
     );
-    assert_eq!(nest("- a\n  1. b|\n- c", false).as_deref(), Some("- a\n- b|\n- c"));
+    assert_eq!(
+        nest("- a\n  1. b|\n- c", false).as_deref(),
+        Some("- a\n- b|\n- c")
+    );
     assert_eq!(
         nest("1. a\n   1. b|\n2. c", false).as_deref(),
         Some("1. a\n2. b|\n3. c")

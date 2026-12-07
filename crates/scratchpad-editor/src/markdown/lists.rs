@@ -211,7 +211,11 @@ fn list_item(line: &str) -> Option<(usize, Marker, usize)> {
         return Some((indent, Marker::Bullet(bytes[indent]), 1));
     }
     let number = line[indent..indent + digits].parse().ok()?;
-    Some((indent, Marker::Ordered(number, bytes[indent + digits]), digits + 1))
+    Some((
+        indent,
+        Marker::Ordered(number, bytes[indent + digits]),
+        digits + 1,
+    ))
 }
 
 /// The item before `line` in the list whose markers start at `indent` inside `quotes`, with only lines
@@ -246,7 +250,13 @@ fn previous_sibling(
 
 /// Whether the ordered item on `line` repeats the number of the item before it, as in a list numbered `1.`
 /// throughout, which is then continued with the same number.
-fn repeats_number(buffer: &Buffer, line: usize, indent: usize, quotes: &str, marker: Marker) -> bool {
+fn repeats_number(
+    buffer: &Buffer,
+    line: usize,
+    indent: usize,
+    quotes: &str,
+    marker: Marker,
+) -> bool {
     matches!(marker, Marker::Ordered(..))
         && previous_sibling(buffer, line, indent, quotes).is_some_and(|(_, m)| m == marker)
 }
@@ -270,11 +280,18 @@ fn edit(editor: &mut Editor, selection: &mut Selection, range: std::ops::Range<u
 /// same in a list that repeats one number), until one already has its number.
 fn renumber_from(editor: &mut Editor, selection: &mut Selection, line: usize) {
     let text = editor.buffer().line_text(line).into_owned();
-    let Some((indent, marker @ Marker::Ordered(mut number, delimiter), _)) = list_item(&text) else {
+    let Some((indent, marker @ Marker::Ordered(mut number, delimiter), _)) = list_item(&text)
+    else {
         return;
     };
     let quotes = &text[..quotes_end(&text)];
-    let step = u64::from(!repeats_number(editor.buffer(), line, indent, quotes, marker));
+    let step = u64::from(!repeats_number(
+        editor.buffer(),
+        line,
+        indent,
+        quotes,
+        marker,
+    ));
     for below in line + 1..editor.buffer().line_count() {
         let text = editor.buffer().line_text(below).into_owned();
         if text.trim().is_empty() {
@@ -295,7 +312,12 @@ fn renumber_from(editor: &mut Editor, selection: &mut Selection, line: usize) {
             return;
         }
         let start = editor.buffer().line_start(below).0 + indent;
-        edit(editor, selection, start..start + len - 1, &number.to_string());
+        edit(
+            editor,
+            selection,
+            start..start + len - 1,
+            &number.to_string(),
+        );
     }
 }
 
