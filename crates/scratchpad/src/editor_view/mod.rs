@@ -212,7 +212,7 @@ impl EditorView {
         let families = (SharedString::from(mono), SharedString::from(math));
         // Replaced by the first layout, which knows the width.
         let base_style = base_style(cx, typography::BODY_FONT_SIZE, px(0.), true, &families);
-        let (editor, markdown) = open_document(text, MarkdownOptions::default());
+        let (editor, markdown) = open_document(Buffer::from_text(text), MarkdownOptions::default());
         Self {
             editor,
             markdown,
@@ -255,8 +255,14 @@ impl EditorView {
     /// Replaces the document (e.g. when another note is opened): fresh history, cursor and scroll
     /// position at the start.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.set_buffer(Buffer::from_text(text), cx);
+    }
+
+    /// Like [`set_text`](Self::set_text), with the text already in a buffer (built off the UI
+    /// thread, or read in pieces from a file too large to hold twice).
+    pub fn set_buffer(&mut self, buffer: Buffer, cx: &mut Context<Self>) {
         let auto_replace = self.auto_replace();
-        (self.editor, self.markdown) = open_document(text, self.markdown.options());
+        (self.editor, self.markdown) = open_document(buffer, self.markdown.options());
         self.editor.set_typed_replacements(auto_replace);
         self.layouts.clear();
         self.synced_version = self.editor.buffer().version();
@@ -267,7 +273,7 @@ impl EditorView {
         self.find_text_changed(true, cx);
         self.spell_text_changed(true, cx);
         self.log_stamp = None;
-        if is_log(text) {
+        if is_log(self.editor.buffer()) {
             self.move_cursor_to_end(cx);
             self.log_stamp = Some(self.editor.buffer().version());
         }
@@ -1695,9 +1701,12 @@ fn has_open_task(buffer: &Buffer) -> bool {
     })
 }
 
-/// Whether a note opened with `text` is a log: its first line is `.LOG`, as Notepad has it.
-pub(crate) fn is_log(text: &str) -> bool {
-    text.lines().next().is_some_and(|line| line == ".LOG")
+/// Whether a note opened as `buffer` is a log: its first line is `.LOG`, as Notepad has it. Looks
+/// at no more than that line's length, however long it is.
+pub(crate) fn is_log(buffer: &Buffer) -> bool {
+    const LOG: &str = ".LOG";
+    buffer.line_end(0) == ByteOffset(LOG.len())
+        && buffer.text_for_range(ByteOffset(0)..ByteOffset(LOG.len())) == LOG
 }
 
 /// The line a log entry starts with, e.g. `2026-11-26 14:05`.
@@ -1705,8 +1714,8 @@ pub(crate) fn log_stamp(now: chrono::NaiveDateTime) -> String {
     now.format("%Y-%m-%d %H:%M").to_string()
 }
 
-fn open_document(text: &str, options: MarkdownOptions) -> (Editor, MarkdownState) {
-    let editor = Editor::from_text(text);
+fn open_document(buffer: Buffer, options: MarkdownOptions) -> (Editor, MarkdownState) {
+    let editor = Editor::from_buffer(buffer);
     let markdown = MarkdownState::with_options(editor.buffer(), options);
     (editor, markdown)
 }
@@ -1831,6 +1840,7 @@ mod tests {
 
     #[test]
     fn a_log_starts_with_a_line_of_dot_log() {
+        let is_log = |text| is_log(&Buffer::from_text(text));
         assert!(is_log(".LOG"));
         assert!(is_log(
             ".LOG

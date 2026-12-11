@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::note::Note;
-use crate::store::NoteStore;
+use crate::store::{MAX_EDITABLE_BYTES, NoteStore};
 
 /// Characters of context kept before and after the first content match in a snippet.
 const CONTEXT_BEFORE: usize = 30;
@@ -115,6 +115,10 @@ impl NoteSearch {
             && cached.len == note.len
         {
             return Some(Arc::clone(cached));
+        }
+        if note.len > MAX_EDITABLE_BYTES {
+            // Reading it would hold all of it in memory, twice with its folded copy.
+            return None;
         }
         let text = match store.read(&note.path) {
             Ok(read) => read.text,

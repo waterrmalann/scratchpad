@@ -6,13 +6,13 @@
 //! replace, and a check of the disk always compares against the text we saved last.
 
 use std::collections::VecDeque;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use scratchpad_core::{Note, NoteStore, NoteText, RecoveryStore};
-use scratchpad_editor::TextSnapshot;
+use scratchpad_core::{FileLimits, Note, NoteStore, NoteText, RecoveryStore};
+use scratchpad_editor::{Buffer, TextSnapshot};
 
 #[derive(Clone, Debug)]
 pub(super) enum Job {
@@ -137,11 +137,33 @@ impl Job {
     }
 }
 
+/// A file read to be shown, already in a buffer: building it (and its line index) off the UI
+/// thread costs the UI nothing.
+pub(super) struct Loaded {
+    pub buffer: Buffer,
+    /// The text as read, to tell other programs' changes from our own saves; empty when
+    /// `too_large`, which is never saved.
+    pub disk_text: Arc<str>,
+    pub lossy: bool,
+    pub too_large: Option<TooLarge>,
+}
+
+/// A file over [`FileLimits::editable_bytes`], read in pieces to be viewed read-only (ADR 0193).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TooLarge {
+    /// The file's size when it was opened.
+    pub bytes: u64,
+    /// How much of it is shown, when not all of it ([`FileLimits::viewed_bytes`]).
+    pub shown: Option<u64>,
+}
+
 /// What a job found or did.
 pub(super) enum Outcome {
-    Loaded(scratchpad_core::Result<NoteText>),
+    Loaded(scratchpad_core::Result<Loaded>),
     /// The note's content, or `None` if it no longer exists.
     Checked(io::Result<Option<NoteText>>),
+    /// The open note is now too large to edit, so it was not read to check it.
+    CheckedTooLarge,
     Saved(scratchpad_core::Result<Note>),
     SavedAs(scratchpad_core::Result<Note>),
     /// Another program changed (`Some`) or deleted (`None`) the note since we last read or
@@ -314,13 +336,14 @@ pub(super) fn run_in_order(
     flushed: &Mutex<u64>,
     store: Option<&NoteStore>,
     recovery: Option<&RecoveryStore>,
+    limits: FileLimits,
 ) -> Outcome {
     let mut flushed = flushed.lock().unwrap_or_else(PoisonError::into_inner);
     if *flushed >= number {
         return Outcome::Skipped;
     }
     *flushed = number;
-    run(job, store, recovery)
+    run(job, store, recovery, limits)
 }
 
 /// Does the file work of `job`. Renames are not file work here (see [`Job::Rename`]).
@@ -328,10 +351,15 @@ pub(super) fn run(
     job: &Job,
     store: Option<&NoteStore>,
     recovery: Option<&RecoveryStore>,
+    limits: FileLimits,
 ) -> Outcome {
     match job {
-        Job::Load(path) => Outcome::Loaded(store_or_error(store, path).and_then(|s| s.read(path))),
-        Job::Check(path) => Outcome::Checked(check(store, path)),
+        Job::Load(path) => Outcome::Loaded(load(store, path, limits)),
+        Job::Check(path) => match store.and_then(|store| store.note(path).ok()) {
+            // Not read: the session reopens it, read-only (ADR 0193).
+            Some(note) if note.len > limits.editable_bytes => Outcome::CheckedTooLarge,
+            _ => Outcome::Checked(check(store, path)),
+        },
         Job::Save {
             path,
             text,
@@ -388,6 +416,47 @@ pub(super) fn run(
         }
         Job::Rename { .. } => Outcome::Done,
     }
+}
+
+/// Reads a file to show it. One that can be edited is read whole, as its text is kept to compare
+/// with the disk; it is in memory twice (that text and the buffer) and never more. A file too
+/// large to edit goes straight from disk into the buffer, so only the buffer is in memory.
+fn load(
+    store: Option<&NoteStore>,
+    path: &Path,
+    limits: FileLimits,
+) -> scratchpad_core::Result<Loaded> {
+    let store = store_or_error(store, path)?;
+    // Without its size, reading it reports why the file cannot be read.
+    let bytes = store.note(path).map_or(0, |note| note.len);
+    if bytes <= limits.editable_bytes {
+        let note = store.read(path)?;
+        // A copy, as `Arc<str>` cannot take over the string's memory; the string goes at once.
+        let disk_text: Arc<str> = note.text.into();
+        return Ok(Loaded {
+            buffer: Buffer::from_text(&disk_text),
+            disk_text,
+            lossy: note.lossy,
+            too_large: None,
+        });
+    }
+    let read = File::open(path)
+        .and_then(|file| Buffer::read(file, limits.viewed_bytes))
+        .map_err(|source| scratchpad_core::Error::Io {
+            action: "read",
+            path: path.to_owned(),
+            source,
+        })?;
+    tracing::info!(path = %path.display(), bytes, truncated = read.truncated, "opened a file too large to edit");
+    Ok(Loaded {
+        buffer: read.buffer,
+        disk_text: Arc::from(""),
+        lossy: read.lossy,
+        too_large: Some(TooLarge {
+            bytes,
+            shown: read.truncated.then_some(limits.viewed_bytes as u64),
+        }),
+    })
 }
 
 fn check(store: Option<&NoteStore>, path: &Path) -> io::Result<Option<NoteText>> {

@@ -2,9 +2,11 @@
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::io::{self, Read};
+use std::mem;
 use std::ops::Range;
 
-use ropey::{Rope, RopeSlice};
+use ropey::{Rope, RopeBuilder, RopeSlice};
 
 use crate::coords::{Bias, ByteOffset, Point, Utf16Offset, to_usize_range};
 use crate::graphemes::Graphemes;
@@ -66,11 +68,29 @@ impl Buffer {
     /// Loads file text: detects the dominant line ending and normalizes all line breaks (`\r\n`, lone `\r`) to
     /// `\n`.
     pub fn from_text(text: &str) -> Self {
-        Self {
-            rope: Rope::from_str(&normalize_line_endings(text)),
-            line_ending: detect_line_ending(text),
-            version: 0,
-            changes: VecDeque::new(),
+        let mut loader = Loader::default();
+        loader.push(text);
+        loader.finish()
+    }
+
+    /// Reads file text from `reader` a piece at a time, so memory holds only the rope being built (no copy of
+    /// the file, decoded or normalized): for files too large to read whole. Line breaks are handled as in
+    /// [`from_text`](Self::from_text), a leading UTF-8 byte order mark is dropped and bytes that are not valid
+    /// UTF-8 become U+FFFD.
+    ///
+    /// At most `limit` bytes are read. When the file is longer, the text ends at the last line break before
+    /// the limit (or, on a single line, at the last whole character) and [`ReadText::truncated`] is set.
+    pub fn read(reader: impl Read, limit: usize) -> io::Result<ReadText> {
+        read_text(reader, limit)
+    }
+
+    /// Removes the text after the last line break, if there is one: a line cut short by [`Buffer::read`]'s
+    /// limit.
+    fn drop_partial_last_line(&mut self) {
+        let last_line = self.rope.len_lines() - 1;
+        if last_line > 0 {
+            let start = self.rope.line_to_char(last_line);
+            self.rope.remove(start..);
         }
     }
 
@@ -399,24 +419,204 @@ pub(crate) fn normalize_line_endings(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// CRLF wins only if it is strictly the most common line break; ties and break-less text default to LF.
-fn detect_line_ending(text: &str) -> LineEnding {
-    let bytes = text.as_bytes();
-    let mut crlf = 0usize;
-    let mut other = 0usize;
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'\r' if bytes.get(i + 1) == Some(&b'\n') => crlf += 1,
-            b'\r' => other += 1,
-            b'\n' if i > 0 && bytes[i - 1] == b'\r' => {}
-            b'\n' => other += 1,
-            _ => {}
+/// What [`Buffer::read`] read.
+#[derive(Debug)]
+pub struct ReadText {
+    pub buffer: Buffer,
+    /// Some bytes were not valid UTF-8 and were replaced by U+FFFD.
+    pub lossy: bool,
+    /// The file goes on past the limit; only its start is in the buffer.
+    pub truncated: bool,
+}
+
+/// Builds a buffer from file text given in pieces: line breaks are normalized to `\n` as the pieces go into
+/// the rope, so no normalized copy of the text is ever made, and counted to detect the file's line ending.
+#[derive(Default)]
+struct Loader {
+    rope: RopeBuilder,
+    crlf: usize,
+    /// Lone `\r` and `\n`.
+    other: usize,
+    /// The last piece ended with `\r`: whether it starts a CRLF depends on the next one.
+    after_cr: bool,
+}
+
+impl Loader {
+    fn push(&mut self, text: &str) {
+        let mut start = 0;
+        // `\n`s that end a CRLF, so not lone.
+        let mut paired = 0;
+        if mem::take(&mut self.after_cr) {
+            if text.starts_with('\n') {
+                self.crlf += 1;
+                paired += 1;
+            } else {
+                self.rope.append("\n");
+                self.other += 1;
+            }
+        }
+        let bytes = text.as_bytes();
+        // A plain loop over bytes, which the compiler vectorizes.
+        let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
+        let mut from = 0;
+        while let Some(cr) = text[from..].find('\r').map(|i| from + i) {
+            self.rope.append(&text[start..cr]);
+            from = cr + 1;
+            match bytes.get(cr + 1) {
+                // The `\n` goes into the rope with the next run of text.
+                Some(b'\n') => {
+                    self.crlf += 1;
+                    paired += 1;
+                    start = cr + 1;
+                }
+                Some(_) => {
+                    self.rope.append("\n");
+                    self.other += 1;
+                    start = cr + 1;
+                }
+                None => {
+                    self.after_cr = true;
+                    start = cr + 1;
+                }
+            }
+        }
+        self.rope.append(&text[start..]);
+        self.other += newlines - paired;
+    }
+
+    fn finish(mut self) -> Buffer {
+        if self.after_cr {
+            self.rope.append("\n");
+            self.other += 1;
+        }
+        Buffer {
+            rope: self.rope.finish(),
+            // CRLF wins only if it is strictly the most common line break; ties and break-less text default to
+            // LF.
+            line_ending: if self.crlf > self.other {
+                LineEnding::Crlf
+            } else {
+                LineEnding::Lf
+            },
+            version: 0,
+            changes: VecDeque::new(),
         }
     }
-    if crlf > other {
-        LineEnding::Crlf
-    } else {
-        LineEnding::Lf
+}
+
+/// How much [`Buffer::read`] reads at a time.
+const READ_CHUNK_BYTES: usize = 64 * 1024;
+
+fn read_text(reader: impl Read, limit: usize) -> io::Result<ReadText> {
+    const BOM: &[u8] = b"\xEF\xBB\xBF";
+    let mut reader = reader.take(limit as u64);
+    let mut loader = Loader::default();
+    let mut lossy = false;
+    let mut buf = vec![0; READ_CHUNK_BYTES];
+    // Bytes at the start of `buf` left from the last read: a character cut in two by the chunk boundary,
+    // or (before anything is decoded) the start of a possible byte order mark.
+    let mut kept = 0;
+    let mut at_start = true;
+    let mut total = 0;
+    loop {
+        let read = match reader.read(&mut buf[kept..]) {
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        total += read;
+        let len = kept + read;
+        let at_end = read == 0;
+        let mut from = 0;
+        if at_start {
+            if len < BOM.len() && !at_end && BOM.starts_with(&buf[..len]) {
+                kept = len;
+                continue;
+            }
+            at_start = false;
+            if buf[..len].starts_with(BOM) {
+                from = BOM.len();
+            }
+        }
+        if at_end {
+            // Only a cut character can be left. If the limit cut it, it is dropped with the rest of the file.
+            let truncated = total == limit && has_more(reader.into_inner())?;
+            if !truncated {
+                lossy |= decode(&buf[from..len], &mut loader);
+            }
+            let mut buffer = loader.finish();
+            if truncated {
+                buffer.drop_partial_last_line();
+            }
+            return Ok(ReadText {
+                buffer,
+                lossy,
+                truncated,
+            });
+        }
+        let whole = from + whole_chars(&buf[from..len]);
+        lossy |= decode(&buf[from..whole], &mut loader);
+        buf.copy_within(whole..len, 0);
+        kept = len - whole;
+    }
+}
+
+/// Whether `reader` has at least one more byte.
+fn has_more(mut reader: impl Read) -> io::Result<bool> {
+    loop {
+        match reader.read(&mut [0]) {
+            Ok(read) => return Ok(read > 0),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// The length of `bytes` without a UTF-8 sequence cut short at its end (which the next read completes).
+fn whole_chars(bytes: &[u8]) -> usize {
+    // A sequence is at most 4 bytes, so its lead byte is within the last 3 when it is cut short.
+    for back in 1..=bytes.len().min(3) {
+        let at = bytes.len() - back;
+        let lead = bytes[at];
+        if lead & 0b1100_0000 == 0b1000_0000 {
+            // A continuation byte: the lead is further back.
+            continue;
+        }
+        let needed = match lead {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        return if back < needed { at } else { bytes.len() };
+    }
+    bytes.len()
+}
+
+/// Pushes `bytes` into `loader` as `String::from_utf8_lossy` would decode them. Returns whether any were
+/// replaced.
+fn decode(mut bytes: &[u8], loader: &mut Loader) -> bool {
+    let mut lossy = false;
+    loop {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => {
+                loader.push(text);
+                return lossy;
+            }
+            Err(error) => {
+                lossy = true;
+                let (valid, rest) = bytes.split_at(error.valid_up_to());
+                if let Ok(valid) = std::str::from_utf8(valid) {
+                    loader.push(valid);
+                }
+                loader.push("\u{FFFD}");
+                match error.error_len() {
+                    Some(invalid) => bytes = &rest[invalid..],
+                    // Cut short at the very end.
+                    None => return lossy,
+                }
+            }
+        }
     }
 }
 
@@ -512,10 +712,91 @@ mod tests {
 
     #[test]
     fn line_ending_detection_prefers_lf_on_ties() {
-        assert_eq!(detect_line_ending("a\r\nb\nc"), LineEnding::Lf);
-        assert_eq!(detect_line_ending("a\r\nb\r\nc\n"), LineEnding::Crlf);
-        assert_eq!(detect_line_ending("a\r\r\n"), LineEnding::Lf);
-        assert_eq!(detect_line_ending("no breaks"), LineEnding::Lf);
-        assert_eq!(detect_line_ending("\r\n"), LineEnding::Crlf);
+        let detect = |text| Buffer::from_text(text).line_ending();
+        assert_eq!(detect("a\r\nb\nc"), LineEnding::Lf);
+        assert_eq!(detect("a\r\nb\r\nc\n"), LineEnding::Crlf);
+        assert_eq!(detect("a\r\r\n"), LineEnding::Lf);
+        assert_eq!(detect("no breaks"), LineEnding::Lf);
+        assert_eq!(detect("\r\n"), LineEnding::Crlf);
+    }
+
+    /// A reader that hands out at most `step` bytes per read, so chunk boundaries fall everywhere.
+    struct Trickle<'a> {
+        bytes: &'a [u8],
+        step: usize,
+    }
+
+    impl Read for Trickle<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.step.min(buf.len()).min(self.bytes.len());
+            buf[..n].copy_from_slice(&self.bytes[..n]);
+            self.bytes = &self.bytes[n..];
+            Ok(n)
+        }
+    }
+
+    fn read_in_steps(bytes: &[u8], step: usize, limit: usize) -> ReadText {
+        Buffer::read(Trickle { bytes, step }, limit).unwrap()
+    }
+
+    #[test]
+    fn reading_in_pieces_matches_loading_the_whole_text() {
+        let bytes = "\u{FEFF}caf\u{E9}\r\n\u{1F600} two\rthree\n\r\n\u{4E2D}\r".as_bytes();
+        let whole = String::from_utf8(bytes[3..].to_vec()).unwrap();
+        let expected = Buffer::from_text(&whole);
+        for step in 1..=bytes.len() {
+            let read = read_in_steps(bytes, step, usize::MAX);
+            assert_eq!(
+                read.buffer.normalized_text(),
+                expected.normalized_text(),
+                "step {step}"
+            );
+            assert_eq!(
+                read.buffer.line_ending(),
+                expected.line_ending(),
+                "step {step}"
+            );
+            assert!(!read.lossy && !read.truncated, "step {step}");
+        }
+    }
+
+    #[test]
+    fn reading_replaces_invalid_utf8_like_from_utf8_lossy() {
+        let cases: [&[u8]; 5] = [
+            b"caf\xE9 au lait",
+            b"\xF0\x9F\x98",
+            b"a\xE0\x80b",
+            b"\xFF\xFE\xFD",
+            b"ok\xC3",
+        ];
+        for bytes in cases {
+            let expected = String::from_utf8_lossy(bytes);
+            for step in 1..=bytes.len() {
+                let read = read_in_steps(bytes, step, usize::MAX);
+                assert_eq!(
+                    read.buffer.normalized_text(),
+                    expected,
+                    "{bytes:?} step {step}"
+                );
+                assert!(read.lossy);
+            }
+        }
+    }
+
+    #[test]
+    fn reading_stops_at_the_last_line_break_before_the_limit() {
+        let read = read_in_steps(b"one\ntwo\nthree", 2, 10);
+        assert_eq!(read.buffer.normalized_text(), "one\ntwo\n");
+        assert!(read.truncated && !read.lossy);
+
+        // Exactly the limit is not truncated.
+        let read = read_in_steps(b"one\ntwo", 3, 7);
+        assert_eq!(read.buffer.normalized_text(), "one\ntwo");
+        assert!(!read.truncated);
+
+        // One long line keeps its whole characters; a character cut by the limit is dropped, not replaced.
+        let read = read_in_steps("ab\u{E9}\u{E9}".as_bytes(), 1, 5);
+        assert_eq!(read.buffer.normalized_text(), "ab\u{E9}");
+        assert!(read.truncated && !read.lossy);
     }
 }

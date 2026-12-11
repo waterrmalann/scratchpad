@@ -20,8 +20,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{AppContext, Context, Entity, Focusable, Subscription, Task, Window};
 use scratchpad_core::{
-    Note, NoteEvent, NoteText, RecoveryStore, UNTITLED, is_note_path, sanitize_file_stem,
-    title_from_content,
+    FileLimits, Note, NoteEvent, NoteText, RecoveryStore, UNTITLED, is_note_path,
+    sanitize_file_stem, title_from_content,
 };
 use scratchpad_editor::{Buffer, TextSnapshot};
 
@@ -30,7 +30,7 @@ use crate::editor_view::{EditorEvent, EditorView};
 use crate::notes::{DraftId, Notes, NotesEvent, same_file, title_of};
 use crate::toast;
 pub use watch::POLL_INTERVAL;
-use writer::{Job, Moved, Outcome, Running, SaveText, Writer};
+use writer::{Job, Loaded, Moved, Outcome, Running, SaveText, TooLarge, Writer};
 
 /// Quiet time after the last edit before the note is saved (PLAN §7).
 pub const AUTOSAVE_DELAY: Duration = Duration::from_millis(300);
@@ -114,11 +114,22 @@ enum DocumentNotice {
     Conflict { disk: Arc<str>, lossy: bool },
     /// Another program deleted the file.
     Deleted,
+    /// Too large to edit: open read-only, without Markdown, spell check or saving (ADR 0193).
+    /// `changed`: another program changed it since it was read.
+    TooLarge { file: TooLarge, changed: bool },
 }
 
 /// What the notice bar above the editor shows, most urgent first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
+    /// The file is too large to edit and is shown read-only; `bytes` is its size, `shown` how
+    /// much of its start is shown when not all, and `changed` whether another program changed
+    /// it since.
+    TooLarge {
+        bytes: u64,
+        shown: Option<u64>,
+        changed: bool,
+    },
     NotUtf8,
     ChangedOnDisk,
     DeletedOnDisk,
@@ -140,6 +151,8 @@ pub enum Choice {
     CloseDeleted,
     Restore,
     Discard,
+    /// Reads a file too large to edit again, after another program changed it.
+    Reload,
 }
 
 /// Unsaved text offered like recovered text.
@@ -193,6 +206,7 @@ pub struct Session {
     /// Watches the open file from outside the notes folder.
     file_watcher: Option<Task<()>>,
     save_as: Option<SaveAs>,
+    file_limits: FileLimits,
     /// A note being opened from a search hit, and the query to select in it once it is read.
     reveal: Option<(PathBuf, String)>,
     _find_recovered: Option<Task<()>>,
@@ -246,6 +260,7 @@ impl Session {
             watcher,
             file_watcher: None,
             save_as: None,
+            file_limits: storage.file_limits,
             reveal: None,
             _find_recovered: find_recovered,
             _subscriptions: subscriptions,
@@ -300,6 +315,11 @@ impl Session {
             DocumentNotice::NotUtf8 => Notice::NotUtf8,
             DocumentNotice::Conflict { .. } => Notice::ChangedOnDisk,
             DocumentNotice::Deleted => Notice::DeletedOnDisk,
+            DocumentNotice::TooLarge { file, changed } => Notice::TooLarge {
+                bytes: file.bytes,
+                shown: file.shown,
+                changed: *changed,
+            },
         });
         let recovered = self.recovered.front().map(|offer| {
             let new_note = is_draft_key(&offer.note_path);
@@ -389,7 +409,7 @@ impl Session {
     fn loaded(
         &mut self,
         path: PathBuf,
-        result: scratchpad_core::Result<NoteText>,
+        result: scratchpad_core::Result<Loaded>,
         cx: &mut Context<Self>,
     ) {
         if self.doc.target != Target::Loading(path.clone()) {
@@ -398,16 +418,31 @@ impl Session {
         }
         let external = self.doc.external;
         match result {
-            Ok(note) => {
+            Ok(loaded) => {
+                let Loaded {
+                    buffer,
+                    disk_text,
+                    lossy,
+                    too_large,
+                } = loaded;
+                // Too large to edit: plain text, which also turns spell check off.
+                let markdown = too_large.is_none() && (!external || is_markdown_file(&path));
                 self.editor.update(cx, |editor, cx| {
-                    editor.set_markdown(!external || is_markdown_file(&path), cx);
-                    editor.set_text(&note.text, cx);
-                    editor.set_read_only(note.lossy, cx);
+                    editor.set_markdown(markdown, cx);
+                    editor.set_buffer(buffer, cx);
+                    editor.set_read_only(lossy || too_large.is_some(), cx);
                 });
+                let notice = match too_large {
+                    Some(file) => Some(DocumentNotice::TooLarge {
+                        file,
+                        changed: false,
+                    }),
+                    None => lossy.then_some(DocumentNotice::NotUtf8),
+                };
                 self.doc = Document {
                     title: self.current_title(cx),
-                    disk_text: note.text.into(),
-                    notice: note.lossy.then_some(DocumentNotice::NotUtf8),
+                    disk_text,
+                    notice,
                     external,
                     ..Document::new(Target::Note(path.clone()))
                 };
@@ -797,7 +832,13 @@ impl Session {
             .iter()
             .partition(|event| Some(event.path()) == open.as_deref());
         if let (Some(open), false) = (open, open_changed.is_empty()) {
-            self.enqueue(Job::Check(open), cx);
+            if let Some(DocumentNotice::TooLarge { changed, .. }) = &mut self.doc.notice {
+                // Reading it again would take as long as opening it: the user decides when.
+                *changed = true;
+                cx.notify();
+            } else {
+                self.enqueue(Job::Check(open), cx);
+            }
         }
         if !others.is_empty() {
             self.refresh_list(cx);
@@ -872,6 +913,16 @@ impl Session {
         cx.notify();
     }
 
+    /// Another program made the open note too large to edit. Without unsaved edits it is opened
+    /// again, read-only; edits are kept and saved as usual, replacing that file.
+    fn grew_too_large(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let unchanged = !self.doc.dirty && !self.writer.has_save_for(&path);
+        if self.doc.is_note(&path) && unchanged && self.doc.notice.is_none() {
+            let external = self.doc.external;
+            self.open(path, external, cx);
+        }
+    }
+
     /// A save found the file changed or deleted by another program since we last read or wrote
     /// it, so it did not write (and kept the text in a snapshot instead).
     fn changed_before_save(
@@ -943,6 +994,14 @@ impl Session {
                     self.enqueue(Job::RemoveSnapshot(path.clone()), cx);
                     self.close_document(cx);
                     self.notes.update(cx, |notes, cx| notes.forget(&path, cx));
+                }
+            }
+            (Choice::Reload, Some(DocumentNotice::TooLarge { .. })) => {
+                if let Target::Note(path) = self.doc.target.clone() {
+                    let external = self.doc.external;
+                    // Freed first, so the old and new text are never in memory together.
+                    self.editor.update(cx, |editor, cx| editor.set_text("", cx));
+                    self.open(path, external, cx);
                 }
             }
             (Choice::Restore, _) => {
@@ -1111,13 +1170,23 @@ impl Session {
                 }
                 Job::Load(_) | Job::Check(_) => {}
                 Job::SaveAs { path, text } => {
-                    let outcome = writer::run(&jobs[ix], store.as_ref(), self.recovery.as_ref());
+                    let outcome = writer::run(
+                        &jobs[ix],
+                        store.as_ref(),
+                        self.recovery.as_ref(),
+                        self.file_limits,
+                    );
                     if let Outcome::SavedAs(result) = outcome {
                         self.saved_as(path, text, result, cx);
                     }
                 }
                 job => {
-                    let outcome = writer::run(&job, store.as_ref(), self.recovery.as_ref());
+                    let outcome = writer::run(
+                        &job,
+                        store.as_ref(),
+                        self.recovery.as_ref(),
+                        self.file_limits,
+                    );
                     // The text is in a recovery snapshot, so it is offered on the next start;
                     // and now, in case the app goes on with another notes folder.
                     if let Job::Save { path, text, .. } = job {
@@ -1186,6 +1255,19 @@ impl Session {
     /// note is kept in a recovery snapshot instead, so it never gets a file of its own.
     pub fn begin_save_as(&mut self, cx: &mut Context<Self>) -> Option<(PathBuf, String)> {
         if self.save_as.is_some() {
+            return None;
+        }
+        if let (Some(DocumentNotice::TooLarge { .. }), Target::Note(path)) =
+            (&self.doc.notice, &self.doc.target)
+        {
+            // What is shown may be only its start, with its line breaks normalized.
+            toast::show_error(
+                format!(
+                    "\"{}\" is too large to edit, so Scratchpad cannot save it as another file.",
+                    name_of(path)
+                ),
+                cx,
+            );
             return None;
         }
         if let (Some(DocumentNotice::NotUtf8), Target::Note(path)) =
@@ -1375,6 +1457,7 @@ impl Session {
             let flushed = self.writer.flush_marker();
             let store = self.notes.read(cx).store().cloned();
             let recovery = self.recovery.clone();
+            let limits = self.file_limits;
             let running = job.clone();
             self.writer.running = Some(Running {
                 job,
@@ -1388,6 +1471,7 @@ impl Session {
                     &flushed,
                     store.as_ref(),
                     recovery.as_ref(),
+                    limits,
                 )
             }));
         }
@@ -1401,6 +1485,7 @@ impl Session {
         match (job, outcome, moved) {
             (Job::Load(path), Outcome::Loaded(result), _) => self.loaded(path, result, cx),
             (Job::Check(path), Outcome::Checked(result), _) => self.checked(path, result, cx),
+            (Job::Check(path), Outcome::CheckedTooLarge, _) => self.grew_too_large(path, cx),
             (
                 Job::Save {
                     path,

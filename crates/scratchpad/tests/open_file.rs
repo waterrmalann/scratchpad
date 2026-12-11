@@ -15,7 +15,7 @@ use scratchpad::file_dialogs::PickFileForTests;
 use scratchpad::notes::{NotesEvent, Selection};
 use scratchpad::session::{AUTOSAVE_DELAY, Notice, SNAPSHOT_INTERVAL};
 use scratchpad::{Storage, toast};
-use scratchpad_core::{Config, NoteEvent, RecoveryStore};
+use scratchpad_core::{Config, FileLimits, NoteEvent, RecoveryStore};
 use tempfile::TempDir;
 
 /// A notes folder with one note, a folder elsewhere for other files and one for the config and
@@ -62,6 +62,22 @@ impl Folders {
 
     fn ideas(&self) -> PathBuf {
         self.notes.path().join("Ideas.md")
+    }
+
+    /// Opens the app with files over 16 bytes too large to edit, and at most 24 bytes of one
+    /// read, so no test needs a huge file (ADR 0193).
+    fn open_with_small_limits<'a>(
+        &self,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<AppWindow>, &'a mut VisualTestContext) {
+        let storage = Storage {
+            file_limits: FileLimits {
+                editable_bytes: 16,
+                viewed_bytes: 24,
+            },
+            ..self.storage()
+        };
+        common::open_with(storage, cx)
     }
 }
 
@@ -608,4 +624,103 @@ fn a_recent_file_that_cannot_be_read_is_taken_off_the_list(cx: &mut TestAppConte
 
     assert_eq!(selection(&root, cx), Selection::Note(folders.ideas()));
     assert_eq!(recent_files(&root, cx), Vec::<PathBuf>::new());
+}
+
+#[gpui::test]
+fn a_file_too_large_to_edit_opens_read_only_as_plain_text(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let contents = b"# Big\r\nsecond line\r\n";
+    let big = folders.file("big.md", contents);
+    let (root, cx) = folders.open_with_small_limits(cx);
+
+    open_file(&big, cx);
+
+    assert_eq!(
+        notices(&root, cx),
+        [Notice::TooLarge {
+            bytes: contents.len() as u64,
+            shown: None,
+            changed: false,
+        }]
+    );
+    assert!(cx.debug_bounds("notice:too-large").is_some());
+    assert!(is_read_only(&root, cx));
+    assert!(!is_markdown(&root, cx));
+    assert_eq!(editor_text(&root, cx).as_bytes(), contents);
+
+    cx.simulate_input("x");
+    wait(AUTOSAVE_DELAY, cx);
+    assert_eq!(fs::read(&big).unwrap(), contents);
+
+    // What is shown could be only part of it: Save As is refused.
+    cx.simulate_keystrokes("ctrl-shift-s");
+    cx.run_until_parked();
+    let message = cx.update(|_, cx| toast::current(cx).map(String::from));
+    assert!(
+        message.is_some_and(|m| m.contains("too large to edit")),
+        "a toast explains why"
+    );
+    assert_eq!(file_names(folders.elsewhere.path()), ["big.md"]);
+}
+
+#[gpui::test]
+fn only_the_start_of_a_very_large_file_is_read_up_to_a_line_break(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let contents = b"one\ntwo\nthree\nfour\nfives\nsix\n";
+    let big = folders.file("big.log", contents);
+    let (root, cx) = folders.open_with_small_limits(cx);
+
+    open_file(&big, cx);
+
+    // The limit of 24 bytes falls inside "fives".
+    assert_eq!(editor_text(&root, cx), "one\ntwo\nthree\nfour\n");
+    assert_eq!(
+        notices(&root, cx),
+        [Notice::TooLarge {
+            bytes: contents.len() as u64,
+            shown: Some(24),
+            changed: false,
+        }]
+    );
+}
+
+#[gpui::test]
+fn a_file_too_large_to_edit_is_read_again_only_when_asked(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let big = folders.file("big.txt", b"first version, long\n");
+    let (root, cx) = folders.open_with_small_limits(cx);
+    open_file(&big, cx);
+
+    fs::write(&big, b"second version, longer\n").unwrap();
+    report(NoteEvent::Changed(big.clone()), &root, cx);
+
+    assert_eq!(editor_text(&root, cx), "first version, long\n");
+    assert!(matches!(
+        notices(&root, cx)[..],
+        [Notice::TooLarge { changed: true, .. }]
+    ));
+
+    click("choice:Reload", cx);
+    cx.run_until_parked();
+    assert_eq!(editor_text(&root, cx), "second version, longer\n");
+    assert!(matches!(
+        notices(&root, cx)[..],
+        [Notice::TooLarge { changed: false, .. }]
+    ));
+    assert!(is_read_only(&root, cx));
+}
+
+#[gpui::test]
+fn a_note_that_grows_too_large_elsewhere_reopens_read_only(cx: &mut TestAppContext) {
+    let folders = Folders::new();
+    let (root, cx) = folders.open_with_small_limits(cx);
+    assert_eq!(editor_text(&root, cx), "Ideas\nbody");
+    assert!(!is_read_only(&root, cx));
+
+    fs::write(folders.ideas(), "Ideas\nbody, and more").unwrap();
+    report(NoteEvent::Changed(folders.ideas()), &root, cx);
+
+    assert_eq!(editor_text(&root, cx), "Ideas\nbody, and more");
+    assert!(is_read_only(&root, cx));
+    assert!(matches!(notices(&root, cx)[..], [Notice::TooLarge { .. }]));
 }

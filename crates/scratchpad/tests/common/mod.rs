@@ -76,6 +76,7 @@ pub fn storage(notes_dir: &Path, data_dir: &Path) -> Storage {
         // Never the user's own Notepad tabs.
         notepad_tab_dir: None,
         watch: false,
+        file_limits: Default::default(),
     }
 }
 

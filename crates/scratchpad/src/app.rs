@@ -7,7 +7,9 @@ use gpui::{
     App, Application, Bounds, DisplayId, Pixels, Size, TitlebarOptions, WindowBounds, WindowHandle,
     WindowOptions, point, prelude::*, px, size,
 };
-use scratchpad_core::{Config, RecoveryStore, default_config_path, default_notepad_tab_dir};
+use scratchpad_core::{
+    Config, FileLimits, RecoveryStore, default_config_path, default_notepad_tab_dir,
+};
 
 use crate::app_window::AppWindow;
 use crate::notes::NotesLocation;
@@ -43,6 +45,8 @@ pub struct Storage {
     /// Watch the notes folder for changes by other programs. Tests turn this off and pass
     /// events to [`Session::disk_events`](crate::session::Session::disk_events) themselves.
     pub watch: bool,
+    /// Which files are too large to edit (ADR 0193).
+    pub file_limits: FileLimits,
 }
 
 /// Entry point used by `main`: starts the platform event loop and opens the main window.
@@ -77,6 +81,7 @@ pub fn run() {
             None => RecoveryStore::default_dir(),
         },
         watch: true,
+        file_limits: FileLimits::default(),
     };
     tracing::info!(dir = %storage.notes.dir.display(), "notes folder");
 

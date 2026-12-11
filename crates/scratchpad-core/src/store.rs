@@ -13,6 +13,34 @@ use crate::pages::{PageIndex, fold_case, is_page_path};
 /// How often `create` retries when another process grabs the chosen name first.
 const CREATE_ATTEMPTS: usize = 5;
 
+/// Files larger than this are too large to edit: they open read-only, read in pieces, without
+/// Markdown or spell check, and note search matches only their titles (ADR 0193). Typing, saving,
+/// recovery snapshots and undo all hold or copy the whole text, which stops being smooth around here.
+pub const MAX_EDITABLE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The most of a file too large to edit that is read for viewing; the rest is not shown, so a file
+/// of any size opens without holding more than this in memory.
+pub const MAX_VIEWED_BYTES: usize = 256 * 1024 * 1024;
+
+/// When files count as too large to edit, and how much of one is read for viewing. Tests lower
+/// them so they need no huge files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileLimits {
+    /// Larger files open read-only ([`MAX_EDITABLE_BYTES`]).
+    pub editable_bytes: u64,
+    /// The most of a larger file that is read ([`MAX_VIEWED_BYTES`]).
+    pub viewed_bytes: usize,
+}
+
+impl Default for FileLimits {
+    fn default() -> Self {
+        Self {
+            editable_bytes: MAX_EDITABLE_BYTES,
+            viewed_bytes: MAX_VIEWED_BYTES,
+        }
+    }
+}
+
 /// The text of a note as read from disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteText {
@@ -233,16 +261,16 @@ pub(crate) fn list_folder(dir: &Path, listing: Listing) -> Result<(Vec<Note>, Pa
 }
 
 /// Reads and decodes a note file as [`NoteStore::read`] does, without logging.
+/// The bytes read are decoded in place when they are valid UTF-8, so the file is in memory once.
 pub(crate) fn read_note(path: &Path) -> io::Result<NoteText> {
-    let bytes = fs::read(path)?;
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    Ok(match std::str::from_utf8(bytes) {
-        Ok(text) => NoteText {
-            text: text.to_owned(),
-            lossy: false,
-        },
-        Err(_) => NoteText {
-            text: String::from_utf8_lossy(bytes).into_owned(),
+    let mut bytes = fs::read(path)?;
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        bytes.drain(..3);
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => NoteText { text, lossy: false },
+        Err(error) => NoteText {
+            text: String::from_utf8_lossy(error.as_bytes()).into_owned(),
             lossy: true,
         },
     })

@@ -24,5 +24,5 @@ pub use notepad::{
 pub use pages::{PAGE_EXTENSIONS, PageIndex, fold_case, is_page_path};
 pub use recovery::{RecoveryStore, Snapshot};
 pub use search::{NoteSearch, SearchHit};
-pub use store::{NoteStore, NoteText};
+pub use store::{FileLimits, MAX_EDITABLE_BYTES, MAX_VIEWED_BYTES, NoteStore, NoteText};
 pub use watcher::{NoteEvent, NoteWatcher};

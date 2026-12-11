@@ -12,7 +12,7 @@ pub mod replacements;
 pub mod search;
 mod selection;
 
-pub use buffer::{Buffer, LineEnding, TextChange, TextSnapshot};
+pub use buffer::{Buffer, LineEnding, ReadText, TextChange, TextSnapshot};
 pub use coords::{Bias, ByteOffset, Point, Utf16Offset};
 pub use editor::Editor;
 pub use history::UNDO_HISTORY_BUDGET_BYTES;

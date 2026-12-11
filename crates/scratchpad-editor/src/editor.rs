@@ -28,8 +28,13 @@ pub struct Editor {
 impl Editor {
     /// Opens file text (see [`Buffer::from_text`]) with the cursor at the start.
     pub fn from_text(text: &str) -> Self {
+        Self::from_buffer(Buffer::from_text(text))
+    }
+
+    /// Opens a buffer read or built elsewhere (e.g. on a background thread) with the cursor at the start.
+    pub fn from_buffer(buffer: Buffer) -> Self {
         Self {
-            buffer: Buffer::from_text(text),
+            buffer,
             ..Self::default()
         }
     }

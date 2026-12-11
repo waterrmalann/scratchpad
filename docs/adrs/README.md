@@ -84,3 +84,4 @@ with every new ADR.
 | [0190](0190-highlights-math-and-emoji-shortcodes.md) | Highlights, math and emoji shortcodes; View > Markdown Extensions | Accepted; amends 0040, 0150, 0170, 0180, 0185, 0187 and 0188 |
 | [0191](0191-importing-notepads-unsaved-tabs.md) | Notepad's unsaved tabs can be imported as notes, offered once at startup | Accepted; amends 0082 and 0150 |
 | [0192](0192-recently-opened-files-in-the-sidebar.md) | Recently opened files stay in the sidebar | Accepted; amends 0145 |
+| [0193](0193-files-too-large-to-edit-open-read-only.md) | Files too large to edit open read-only, read in pieces | Accepted; amends 0007, 0012 and 0145 |

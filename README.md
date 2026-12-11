@@ -47,6 +47,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 - **Crash recovery** — Unsaved text is snapshotted within half a second and offered back with Restore or Discard after a crash.
 - **Other programs** — A note changed on disk while you have no edits is reloaded. If you have edits, you choose which version to keep, and the other one stays one Undo away.
 - **Honest encodings** — A file's CRLF or LF line endings are kept. A file that is not valid UTF-8 opens read-only until you click Edit Anyway.
+- **Large files** — Files over 64 MB open read-only as plain text, read in pieces so they take no more memory than the text shown; of files over 256 MB the first 256 MB is shown.
 
 **Finding and view**
 

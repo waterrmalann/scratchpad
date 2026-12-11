@@ -3,7 +3,7 @@ mod common;
 use std::fs;
 
 use common::{at, set_modified, temp_store};
-use scratchpad_core::{Note, NoteSearch, NoteStore, SearchHit};
+use scratchpad_core::{MAX_EDITABLE_BYTES, Note, NoteSearch, NoteStore, SearchHit};
 
 /// Creates a note titled `title` with `text`, last modified at `modified` seconds.
 fn add(store: &NoteStore, title: &str, text: &str, modified: u64) {
@@ -243,4 +243,24 @@ fn deleted_notes_stop_matching() {
 
     let hits = searcher.search(&store, &store.list().unwrap(), "needle");
     assert_eq!(titles(&hits), ["Keep"]);
+}
+
+#[test]
+fn notes_too_large_to_edit_are_found_by_title_only() {
+    let (_dir, store) = temp_store();
+    add(&store, "Huge plan", "a plan for the whole year", 1);
+    add(&store, "Huge log", "a plan in passing", 2);
+    // Read as if larger than it is, so the test needs no huge file.
+    let notes: Vec<Note> = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|note| Note {
+            len: MAX_EDITABLE_BYTES + 1,
+            ..note
+        })
+        .collect();
+    let hits = NoteSearch::new().search(&store, &notes, "plan");
+    assert_eq!(titles(&hits), ["Huge plan"]);
+    assert!(hits[0].snippet.is_empty());
 }

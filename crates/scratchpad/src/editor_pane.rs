@@ -16,8 +16,8 @@ use crate::theme::ActiveTheme;
 pub const MIN_NOTE_WIDTH: Pixels = px(460.);
 
 /// Hosts the editor for the open note (PLAN §42), with a bar above it for decisions about the
-/// note: a conflict with another program, a deleted file, unreadable characters, or text
-/// recovered after a crash. The find bar floats over the editor's top right corner, Go to line
+/// note: a conflict with another program, a deleted file, unreadable characters, a file too
+/// large to edit, or text recovered after a crash. The find bar floats over the editor's top right corner, Go to line
 /// over its top centre (under the find bar) and, while the sidebar is hidden, the button that
 /// shows it over the top left one. The status bar runs along the bottom unless the user hid it.
 pub struct EditorPane {
@@ -121,6 +121,32 @@ impl EditorPane {
         let file = self.session.read(cx).is_external();
         let noun = if file { "file" } else { "note" };
         let (selector, message, choices): (_, String, &[(Choice, &str)]) = match notice {
+            Notice::TooLarge {
+                bytes,
+                shown,
+                changed,
+            } => (
+                "notice:too-large",
+                {
+                    let mut message = format!(
+                        "This {noun} is too large to edit ({}), so it is open read-only, \
+                         without formatting or spell check.",
+                        format_size(*bytes)
+                    );
+                    if let Some(shown) = shown {
+                        message += &format!(" Only the first {} is shown.", format_size(*shown));
+                    }
+                    if *changed {
+                        message += " Another program has changed it since.";
+                    }
+                    message
+                },
+                if *changed {
+                    &[(Choice::Reload, "Reload")]
+                } else {
+                    &[]
+                },
+            ),
             Notice::NotUtf8 => (
                 "notice:not-utf8",
                 format!(
@@ -268,5 +294,39 @@ impl Render for EditorPane {
             .when(!settings::get(cx).status_bar_hidden, |pane| {
                 pane.child(self.status_bar.clone())
             })
+    }
+}
+
+/// A file size as File Explorer writes it: binary units, at most one decimal (`1.5 GB`, `300 MB`).
+fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024. && unit + 1 < UNITS.len() {
+        size /= 1024.;
+        unit += 1;
+    }
+    let tenths = (size * 10.).round() / 10.;
+    if unit == 0 || size >= 100. || tenths.fract() == 0. {
+        format!("{size:.0} {}", UNITS[unit])
+    } else {
+        format!("{tenths:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_size;
+
+    #[test]
+    fn sizes_read_like_file_explorer() {
+        assert_eq!(format_size(512), "512 bytes");
+        assert_eq!(format_size(64 * 1024 * 1024), "64 MB");
+        assert_eq!(format_size(256 * 1024 * 1024), "256 MB");
+        assert_eq!(format_size(1536 * 1024 * 1024), "1.5 GB");
+        assert_eq!(format_size(150 * 1024 * 1024 + 300_000), "150 MB");
+        assert_eq!(format_size(1023 * 1024 * 1024), "1023 MB");
+        assert_eq!(format_size(2 * 1024 * 1024 * 1024 - 1024 * 1024), "2 GB");
+        assert_eq!(format_size(5 * 1024 * 1024 * 1024 * 1024), "5120 GB");
     }
 }
