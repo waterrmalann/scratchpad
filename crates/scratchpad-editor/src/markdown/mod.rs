@@ -14,6 +14,7 @@ mod front_matter;
 mod highlight;
 mod lists;
 mod parse;
+mod sections;
 mod style;
 mod table;
 mod text_runs;
@@ -21,6 +22,7 @@ mod wikilinks;
 
 pub use emoji::{APP_ICON, emoji_for_shortcode};
 pub use front_matter::{FrontMatter, MAX_FRONT_MATTER_BYTES, MAX_FRONT_MATTER_LINES, front_matter};
+pub use sections::Section;
 pub use style::{MarkerKind, SpanStyle, StyledLine, StyledSpan};
 pub use table::{Table, TableAlignment, TableRowKind};
 pub use wikilinks::wikilink_page;
@@ -274,6 +276,9 @@ pub struct MarkdownState {
     /// Starts of the block regions covering the document, in order. Never empty; the first is 0. Kept apart
     /// from `parsed` because every edit shifts the starts after it, and a dense array shifts fastest.
     starts: Vec<usize>,
+    /// For each region, the level of the ATX heading its first line is, or 0: where sections start and end
+    /// (ADR 0194). Kept beside `starts`, which every heading outside code starts a region at.
+    levels: Vec<u8>,
     /// Each region's decorations, parsed on first use, with offsets relative to its start.
     parsed: Vec<Option<Parsed>>,
     /// The syntax the regions are parsed with.
@@ -281,6 +286,10 @@ pub struct MarkdownState {
     /// Where the note's closed front matter ends (0 without one), for the buffer version and length given, once
     /// a query needed it: bare addresses in it are not links (ADR 0187).
     front_matter_end: Option<(u64, usize, usize)>,
+    /// Since which buffer version, and where in the current text, region starts or heading levels changed
+    /// other than by moving with the text: what [`sections_changed_since`](Self::sections_changed_since)
+    /// reports. `None` if nothing changed since it last reported.
+    section_changes: Option<(u64, Range<usize>)>,
 }
 
 impl MarkdownState {
@@ -294,9 +303,11 @@ impl MarkdownState {
             version: buffer.version(),
             len: buffer.len(),
             starts: Vec::new(),
+            levels: Vec::new(),
             parsed: Vec::new(),
             options,
             front_matter_end: None,
+            section_changes: None,
         };
         state.rescan_all(buffer);
         state
@@ -325,15 +336,19 @@ impl MarkdownState {
             return;
         }
         let edit = buffer.changes_since(self.version).and_then(combine);
-        match edit {
+        let (edit, rescanned) = match edit {
             // The length check catches a buffer other than the one this state was made for.
             Some(edit)
                 if (self.len + edit.new_end).checked_sub(edit.old_end) == Some(buffer.len()) =>
             {
-                self.rescan_edit(buffer, edit)
+                (Some(edit), self.rescan_edit(buffer, edit))
             }
-            _ => self.rescan_all(buffer),
-        }
+            _ => {
+                self.rescan_all(buffer);
+                (None, 0..buffer.len())
+            }
+        };
+        self.note_section_changes(buffer, edit, rescanned);
         self.version = buffer.version();
         self.len = buffer.len();
     }
@@ -440,23 +455,80 @@ impl MarkdownState {
         }
     }
 
+    /// Where section headings and section ends may have changed since buffer `version`, other than by moving
+    /// with the text around them: a range of the current text, empty if nothing changed. `None` if this state
+    /// cannot tell, as it was last asked about another version; it can for this version from now on. Lets a
+    /// caller that keeps sections, such as the view's folds, work out again only those the edits touched.
+    pub fn sections_changed_since(
+        &mut self,
+        buffer: &Buffer,
+        version: u64,
+    ) -> Option<Range<ByteOffset>> {
+        self.sync(buffer);
+        let changes = self.section_changes.take();
+        if self.version == version {
+            return Some(ByteOffset(0)..ByteOffset(0));
+        }
+        let (_, range) = changes.filter(|&(since, _)| since == version)?;
+        Some(ByteOffset(range.start)..ByteOffset(range.end))
+    }
+
+    /// Adds the regions rescanned after `edit` (`None`: all of them) to the section changes since the
+    /// version before it. Headings in front matter are not sections, and where front matter ends depends on
+    /// its first 64 KB, so in a note that starts with a `---` line a change there may change any section that
+    /// starts in it. A note that does not had no front matter before either, unless the change made that line.
+    fn note_section_changes(
+        &mut self,
+        buffer: &Buffer,
+        edit: Option<Edit>,
+        rescanned: Range<usize>,
+    ) {
+        let (since, mut range) = match (self.section_changes.take(), edit) {
+            (Some((since, changed)), Some(edit)) => {
+                // Into the edited text; a position inside the replaced text goes to the end of the new one.
+                let moved = |at: usize| match at {
+                    at if at < edit.start => at,
+                    at if at >= edit.old_end => at - edit.old_end + edit.new_end,
+                    _ => edit.new_end,
+                };
+                let changed = moved(changed.start)..moved(changed.end);
+                (
+                    since,
+                    changed.start.min(rescanned.start)..changed.end.max(rescanned.end),
+                )
+            }
+            (Some((since, _)), None) => (since, rescanned),
+            (None, _) => (self.version, rescanned),
+        };
+        if range.start <= MAX_FRONT_MATTER_BYTES + 9
+            && buffer.text_for_range(ByteOffset(0)..ByteOffset(buffer.len().min(3))) == "---"
+        {
+            range.start = 0;
+        }
+        self.section_changes = Some((since, range));
+    }
+
     fn rescan_all(&mut self, buffer: &Buffer) {
-        self.starts = std::iter::once(0).chain(region_starts(buffer, 0)).collect();
+        (self.starts, self.levels) = std::iter::once((0, first_line_level(buffer, 0)))
+            .chain(region_starts(buffer, 0))
+            .unzip();
         self.parsed = vec![None; self.starts.len()];
     }
 
     /// Rescans from the region before the edit until a region start that existed before the edit is found again
     /// after it. Region starts depend only on the text from the previous region start, so every region from
-    /// there on is unchanged except for its position.
-    fn rescan_edit(&mut self, buffer: &Buffer, edit: Edit) {
+    /// there on is unchanged except for its position. Returns the range rescanned, in the edited text: the
+    /// regions in it are new, those outside it only moved.
+    fn rescan_edit(&mut self, buffer: &Buffer, edit: Edit) -> Range<usize> {
         let edited = self.region_index(edit.start);
         // An edit at the start of a region can join it to the previous one, e.g. by indenting its first line.
         let first = edited.saturating_sub(1);
         let scan_start = self.starts[first];
         let mut rescanned = vec![scan_start];
+        let mut levels = vec![first_line_level(buffer, scan_start)];
         let mut kept_from = self.starts.len();
         let mut old = edited + 1;
-        for start in region_starts(buffer, scan_start) {
+        for (start, level) in region_starts(buffer, scan_start) {
             if start >= edit.new_end {
                 let old_start = start - edit.new_end + edit.old_end;
                 while old < self.starts.len() && self.starts[old] < old_start {
@@ -468,6 +540,7 @@ impl MarkdownState {
                 }
             }
             rescanned.push(start);
+            levels.push(level);
         }
 
         let mut parsed = vec![None; rescanned.len()];
@@ -483,8 +556,11 @@ impl MarkdownState {
         for start in &mut self.starts[kept_from..] {
             *start = *start + edit.new_end - edit.old_end;
         }
+        let kept = first + rescanned.len();
         self.starts.splice(first..kept_from, rescanned);
+        self.levels.splice(first..kept_from, levels);
         self.parsed.splice(first..kept_from, parsed);
+        scan_start..self.starts.get(kept).copied().unwrap_or(buffer.len())
     }
 
     /// The index of the region containing `offset`.
@@ -576,12 +652,23 @@ impl Parsed {
     }
 }
 
-/// The starts of the regions after the one starting at `from`, which must be a region start.
-fn region_starts(buffer: &Buffer, from: usize) -> impl Iterator<Item = usize> {
+/// The starts of the regions after the one starting at `from`, which must be a region start, each with the
+/// heading level of its first line (0 if it is no ATX heading).
+fn region_starts(buffer: &Buffer, from: usize) -> impl Iterator<Item = (usize, u8)> {
     let mut scanner = blocks::Scanner::default();
     buffer
         .lines_from(buffer.line_of(ByteOffset(from)))
-        .filter_map(move |(start, line)| scanner.starts_region(&line).then_some(start))
+        .filter_map(move |(start, line)| {
+            scanner
+                .starts_region(&line)
+                .then(|| (start, scanner.level()))
+        })
+}
+
+/// The heading level of the line starting at `start` (0 if it is no ATX heading), read from its first bytes.
+fn first_line_level(buffer: &Buffer, start: usize) -> u8 {
+    let prefix = buffer.text_for_range(ByteOffset(start)..ByteOffset(start + 7));
+    blocks::heading_level(prefix.split('\n').next().unwrap_or_default())
 }
 
 /// Consecutive buffer changes merged into one replacement: `start..old_end` of the old text became
@@ -686,7 +773,7 @@ mod tests {
         SetOptions(MarkdownOptions),
     }
 
-    fn atoms(max: usize) -> impl Strategy<Value = String> {
+    pub(super) fn atoms(max: usize) -> impl Strategy<Value = String> {
         prop::collection::vec(prop::sample::select(ATOMS), 0..max).prop_map(|atoms| atoms.concat())
     }
 
@@ -755,6 +842,7 @@ mod tests {
             let incremental = markdown.decorations(buffer, all.clone());
             let mut fresh = MarkdownState::with_options(buffer, markdown.options());
             prop_assert_eq!(&markdown.starts, &fresh.starts);
+            prop_assert_eq!(&markdown.levels, &fresh.levels);
             prop_assert_eq!(markdown.parsed.len(), markdown.starts.len());
             prop_assert_eq!(incremental, fresh.decorations(buffer, all));
         }

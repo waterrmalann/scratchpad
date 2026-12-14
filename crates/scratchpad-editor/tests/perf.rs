@@ -78,6 +78,23 @@ fn a_keystroke_in_a_10mb_note_and_restyling_its_line() {
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing limits are for release builds")]
+fn a_keystroke_in_a_10mb_note_folded_under_one_heading() {
+    // The fold's section runs to the end of the note: working it out again after each keystroke
+    // reads one byte per region of the whole note (ADR 0194).
+    let mut editor = Editor::from_text(&format!("# Title\n\n{}", markdown(10 * MB)));
+    let mut markdown = MarkdownState::new(editor.buffer());
+    editor.move_to(ByteOffset(editor.buffer().len() / 2), false);
+    let line = editor.buffer().line_of(editor.selection().head);
+    let time = median(51, || {
+        editor.insert_text("x");
+        markdown.styled_lines(editor.buffer(), line..line + 1, Some(editor.selection()));
+        assert!(markdown.section_body(editor.buffer(), 0).is_some());
+    });
+    assert_under("a keystroke and the fold", time, Duration::from_millis(2));
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing limits are for release builds")]
 fn a_typed_replacement_in_a_10mb_note() {
     // Measured 15-45 µs for `-` and `>` typed and `→` replacing them (two keystrokes), and ~35 µs for a `-` that
     // replaces nothing in front matter 1,000 lines long, where the most text is read to decide (ADR 0180).

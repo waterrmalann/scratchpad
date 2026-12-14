@@ -16,6 +16,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 **Writing**
 
 - **Live preview** — Headings, bold, italic, strikethrough, inline code, code blocks, quotes, lists, task boxes, rules and links are drawn as you type. The Markdown markers show only where the cursor is. `Ctrl+/` shows all of them.
+- **Folding** — Hover a heading and click the chevron left of it to fold its section down to the heading line; click again, or the `…` after it, to unfold. `Ctrl+Shift+[` folds the section the cursor is in and `Ctrl+Shift+]` unfolds it; View > Folding also folds or unfolds every section. Moving into a folded section with search, Go to or undo opens it.
 - **Tables** — GitHub tables are drawn as an aligned grid, with a bold header, column lines and left, centre or right alignment from the `:--:` row. While the cursor is in a table it is shown as typed, to edit; the text is never padded or rewritten. Tables over 500 lines, and grids wider than the window while word wrap is on, stay as typed.
 - **Links** — `Ctrl`+click opens a link. Bare web and e-mail addresses (`https://…`, `www.…`, `name@example.com`) are links too, with nothing added to the text. Images (`![alt](src)`) look and open like links; nothing is downloaded or shown.
 - **Wikilinks** — `[[Page]]`, `[[Page|label]]` and `[[Page#Heading]]` link to another note in the same folder, found by name ignoring case (`.md` first, then `.txt`). `Ctrl`+click opens it, or creates it if it does not exist yet; links to missing pages are dimmed with a dashed underline.
@@ -70,7 +71,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
 
-The menu bar under the title bar has File (new note, open, save, save as, settings, exit), Edit (undo, redo, clipboard, delete, find, find next and previous, replace, go to line, select all) and View (zoom, and ticks for the status bar, word wrap, spell check, autocorrect, auto-replace symbols, source mode and the sidebar, and the Markdown Extensions submenu). Each command shows its key. Alt+F, Alt+E, Alt+V or F10 open a menu from the keyboard. Right-clicking in the note (or Shift+F10, or the Menu key) opens its own menu, as in Notepad: undo, cut, copy, paste, delete, select all and a Formatting submenu, with the spelling suggestions first on a misspelled word.
+The menu bar under the title bar has File (new note, open, save, save as, settings, exit), Edit (undo, redo, clipboard, delete, find, find next and previous, replace, go to line, select all) and View (zoom, and ticks for the status bar, word wrap, spell check, autocorrect, auto-replace symbols, source mode and the sidebar, and the Markdown Extensions and Folding submenus). Each command shows its key. Alt+F, Alt+E, Alt+V or F10 open a menu from the keyboard. Right-clicking in the note (or Shift+F10, or the Menu key) opens its own menu, as in Notepad: undo, cut, copy, paste, delete, select all and a Formatting submenu, with the spelling suggestions first on a misspelled word.
 
 The usual Windows editing keys work as in Notepad: arrows, Home/End, Ctrl+arrows, Shift to select, Ctrl+Backspace/Delete, Ctrl+Insert/Shift+Insert/Shift+Delete.
 
@@ -92,6 +93,7 @@ The usual Windows editing keys work as in Notepad: arrows, Home/End, Ctrl+arrows
 | Tab / Shift+Tab | Nest a list item / move it out (elsewhere Tab inserts four spaces) |
 | Ctrl+Shift+D, Alt+Up/Down | Duplicate lines, move lines |
 | Ctrl+/ | Show all Markdown markers (View > Source mode) |
+| Ctrl+Shift+[, Ctrl+Shift+] | Fold the section the cursor is in, unfold it |
 | Ctrl+= / Ctrl+-, Ctrl+wheel | Make the note's text larger / smaller (50% to 400%) |
 | Ctrl+0 | Normal text size |
 | Ctrl+click | Open a link or a wikilink's page |

@@ -2,9 +2,10 @@
 //! and Markdown parsing and styling. Inputs are generated, so results are reproducible without fixture files.
 
 use std::hint::black_box;
+use std::ops::Range;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use scratchpad_editor::markdown::{MarkdownOptions, MarkdownState};
+use scratchpad_editor::markdown::{MarkdownOptions, MarkdownState, Section};
 use scratchpad_editor::search::{CaseSensitivity, adjust_matches, find_all};
 use scratchpad_editor::{ByteOffset, Editor, Motion, Selection};
 
@@ -406,6 +407,80 @@ fn markdown_table_lengths(c: &mut Criterion) {
     group.finish();
 }
 
+/// Folding (ADR 0194) in a parsed 10 MB note under one `#` heading: the section of that heading runs to the
+/// end, the longest scan there is; listing every section heading (Fold all); and a keystroke followed by what
+/// the view does with that section folded: styling the edited line and working out the fold again.
+fn markdown_sections(c: &mut Criterion) {
+    let mut group = c.benchmark_group("markdown_sections_10MB");
+    let mut editor = Editor::from_text(&format!("# Title\n\n{}", markdown(10 * MB)));
+    let mut markdown = MarkdownState::new(editor.buffer());
+    markdown.decorations(editor.buffer(), ByteOffset(0)..editor.buffer().end());
+    group.bench_function("whole_note_section", |b| {
+        b.iter(|| markdown.section_body(editor.buffer(), black_box(0)))
+    });
+    group.bench_function("all_headings", |b| {
+        b.iter(|| markdown.section_headings(black_box(editor.buffer())))
+    });
+    let headings = markdown.section_headings(editor.buffer());
+    group.bench_function("every_section_body", |b| {
+        b.iter(|| {
+            for &heading in &headings {
+                black_box(markdown.section_body(editor.buffer(), heading));
+            }
+        })
+    });
+    let offset = ByteOffset(editor.buffer().len() / 2);
+    editor.move_to(offset, false);
+    let line = editor.buffer().line_of(offset);
+    group.bench_function("two_keystrokes_with_the_note_folded", |b| {
+        b.iter(|| {
+            editor.insert_text(black_box("x"));
+            markdown.styled_lines(editor.buffer(), line..line + 1, Some(editor.selection()));
+            markdown.section_body(editor.buffer(), 0);
+            editor.backspace();
+            markdown.styled_lines(editor.buffer(), line..line + 1, Some(editor.selection()));
+            markdown.section_body(editor.buffer(), 0)
+        })
+    });
+    // As the view's folds do with every section folded (Fold all): after each keystroke, work out again only
+    // the sections that meet the text whose structure changed, then list the lines hidden.
+    let mut folds: Vec<(usize, Section)> = headings
+        .iter()
+        .filter_map(|&heading| Some((heading, markdown.section(editor.buffer(), heading)?)))
+        .collect();
+    let mut since = editor.buffer().version();
+    markdown.sections_changed_since(editor.buffer(), since);
+    group.bench_function("two_keystrokes_with_every_section_folded", |b| {
+        b.iter(|| {
+            for backspace in [false, true] {
+                if backspace {
+                    editor.backspace();
+                } else {
+                    editor.insert_text(black_box("x"));
+                }
+                let buffer = editor.buffer();
+                let changed = markdown.sections_changed_since(buffer, since).unwrap();
+                since = buffer.version();
+                let first = buffer.line_of(changed.start);
+                let last = buffer.line_of(ByteOffset(changed.end.0 - 1));
+                for (heading, section) in
+                    folds.iter_mut().take_while(|(heading, _)| *heading <= last)
+                {
+                    if section.end >= first {
+                        *section = markdown.section(buffer, *heading).unwrap();
+                    }
+                }
+                let hidden: Vec<Range<usize>> = folds
+                    .iter()
+                    .map(|(_, section)| section.body.clone())
+                    .collect();
+                black_box(hidden);
+            }
+        })
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     open,
@@ -422,6 +497,7 @@ criterion_group!(
     markdown_parse_prose,
     markdown_parse_extensions,
     markdown_table,
-    markdown_table_lengths
+    markdown_table_lengths,
+    markdown_sections
 );
 criterion_main!(benches);

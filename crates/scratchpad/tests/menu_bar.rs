@@ -121,7 +121,18 @@ fn each_menu_lists_its_commands_with_the_keys_from_the_keymap(cx: &mut TestAppCo
             "Auto-replace symbols",
             "Markdown Extensions",
             "Source mode Ctrl+/",
+            "Folding",
             "Sidebar Ctrl+\\"
+        ]
+    );
+    hover("menu-item:Folding", cx);
+    assert_eq!(
+        labels(&root, true, cx),
+        [
+            "Fold section Ctrl+Shift+[",
+            "Unfold section Ctrl+Shift+]",
+            "Fold all",
+            "Unfold all"
         ]
     );
     hover("menu-item:Zoom", cx);

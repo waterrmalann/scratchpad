@@ -271,6 +271,14 @@ pub mod editor {
             ToggleSourceMode,
             /// Opens the note's context menu below the cursor (Shift+F10, the Menu key).
             OpenContextMenu,
+            /// Folds the section the cursor is in, hiding all but its heading (ADR 0194).
+            FoldSection,
+            /// Unfolds the section whose heading the cursor is on.
+            UnfoldSection,
+            /// Folds every section of the note. No key; the View menu offers it.
+            FoldAll,
+            /// Unfolds every section of the note. No key; the View menu offers it.
+            UnfoldAll,
         ]
     );
 
@@ -331,6 +339,9 @@ pub mod editor {
             KeyBinding::new("secondary-/", ToggleSourceMode, context),
             KeyBinding::new("shift-f10", OpenContextMenu, context),
             KeyBinding::new("menu", OpenContextMenu, context),
+            // Ctrl+Shift+[ and ], as in VS Code. Windows reports the shifted keys, `{` and `}`.
+            KeyBinding::new("ctrl-{", FoldSection, context),
+            KeyBinding::new("ctrl-}", UnfoldSection, context),
         ]
     }
 }

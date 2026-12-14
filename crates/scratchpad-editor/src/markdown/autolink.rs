@@ -70,8 +70,17 @@ impl MarkdownState {
         {
             return;
         }
+        let end = self.front_matter_end(buffer);
+        if end > 0 {
+            found.retain(|d| !(is_text_mark(d) && d.range.start.0 < end));
+        }
+    }
+
+    /// Where the note's closed front matter ends: the start of the line after its closing fence, or 0 without
+    /// one. Looked for once per buffer version.
+    pub(super) fn front_matter_end(&mut self, buffer: &Buffer) -> usize {
         let key = (buffer.version(), buffer.len());
-        let end = match self.front_matter_end {
+        match self.front_matter_end {
             Some((version, len, end)) if (version, len) == key => end,
             _ => {
                 let end = front_matter(buffer, usize::MAX)
@@ -86,9 +95,6 @@ impl MarkdownState {
                 self.front_matter_end = Some((key.0, key.1, end));
                 end
             }
-        };
-        if end > 0 {
-            found.retain(|d| !(is_text_mark(d) && d.range.start.0 < end));
         }
     }
 }

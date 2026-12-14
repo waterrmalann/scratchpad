@@ -38,6 +38,8 @@ pub(super) struct Scanner {
     /// A line since the last blank line started a block quote (after any indentation and list markers), so one
     /// may be open.
     quote: bool,
+    /// The heading level of the last line fed, if a region starts at it, or 0 (ADR 0194).
+    level: u8,
 }
 
 /// A construct that continues across blank lines.
@@ -72,6 +74,7 @@ impl Scanner {
     /// the start of the region being scanned.
     pub fn starts_region(&mut self, line: &str) -> bool {
         let first = self.lines == 0;
+        self.level = 0;
         self.lines += 1;
         let (indent, column) = indentation(line);
         let blank = indent == line.len();
@@ -94,7 +97,8 @@ impl Scanner {
             }
             None => {
                 let ordered = ordered_item(line);
-                let begins_block = is_heading(line)
+                let level = heading_level(line);
+                let begins_block = level != 0
                     || is_bullet_item(line)
                     || ordered
                         .is_some_and(|(one, delimiter)| one || self.ordered == Some(delimiter));
@@ -109,6 +113,7 @@ impl Scanner {
                 let at_region_start = starts || first;
                 if starts {
                     self.lines = 1;
+                    self.level = level;
                 }
                 let in_html = self.html && !at_region_start;
                 self.ordered = ordered
@@ -141,6 +146,18 @@ impl Scanner {
         self.previous_blank = blank && (column < 4 || !self.quote);
         self.quote = !self.previous_blank && (self.quote || starts_quote(line));
         starts && !first && !self.uncertain
+    }
+
+    /// The heading level of the last line fed, if [`starts_region`](Self::starts_region) said a region
+    /// starts at it: 1 to 6 for an ATX heading, else 0.
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+
+    /// Whether the scan has stopped starting regions, for tests.
+    #[cfg(test)]
+    pub(super) fn uncertain(&self) -> bool {
+        self.uncertain
     }
 }
 
@@ -232,10 +249,16 @@ fn starts_quote(line: &str) -> bool {
     bytes.get(i) == Some(&b'>')
 }
 
-/// `#` to `######` at the line start, followed by a space, a tab or the line end.
-fn is_heading(line: &str) -> bool {
-    let hashes = count(line.as_bytes(), 0, b'#');
-    (1..=6).contains(&hashes) && matches!(line.as_bytes().get(hashes), None | Some(b' ' | b'\t'))
+/// The level of an ATX heading at the line start (`#` to `######` followed by a space, a tab or the line end),
+/// or 0. Only the first 7 bytes are read, so a prefix of the line that long gives its level.
+pub(super) fn heading_level(line: &str) -> u8 {
+    let bytes = &line.as_bytes()[..line.len().min(7)];
+    let hashes = count(bytes, 0, b'#');
+    if (1..=6).contains(&hashes) && matches!(bytes.get(hashes), None | Some(b' ' | b'\t')) {
+        hashes as u8
+    } else {
+        0
+    }
 }
 
 /// A `-`, `*` or `+` item with text at the line start. Without text it could not interrupt a paragraph.

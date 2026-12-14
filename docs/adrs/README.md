@@ -21,11 +21,11 @@ with every new ADR.
 | [0020](0020-e2e-testing-strategy.md) | End-to-end testing strategy | Accepted |
 | [0021](0021-build-profiles.md) | Build profiles and panic strategy | Accepted |
 | [0022](0022-theme-and-typography.md) | Theme tokens and typography | Accepted |
-| [0030](0030-virtualized-editor-rendering.md) | Virtualized editor rendering with an anchor scroll position | Accepted; amended by 0132 |
+| [0030](0030-virtualized-editor-rendering.md) | Virtualized editor rendering with an anchor scroll position | Accepted; amended by 0132, 0194 |
 | [0031](0031-soft-wrapping-and-visual-navigation.md) | Soft wrapping and navigation by visual rows | Accepted; amended by 0126, 0130, 0132 |
 | [0032](0032-editor-input-clipboard-and-ime.md) | Editor input: keys, clipboard, IME and mouse | Accepted |
 | [0040](0040-markdown-decorations-with-pulldown-cmark.md) | Markdown decorations parsed with pulldown-cmark | Accepted; amended by 0185, 0186, 0187, 0190 |
-| [0041](0041-block-regions-and-incremental-markdown-parsing.md) | Block regions with lazy, incremental Markdown parsing | Accepted; amended by 0186, 0187 |
+| [0041](0041-block-regions-and-incremental-markdown-parsing.md) | Block regions with lazy, incremental Markdown parsing | Accepted; amended by 0186, 0187, 0194 |
 | [0042](0042-live-preview-styled-lines-and-marker-reveal.md) | Styled lines and marker reveal for live preview | Accepted; amended by 0186 |
 | [0043](0043-markdown-editing-commands.md) | Markdown editing commands edit the text | Accepted; amended by 0126 |
 | [0044](0044-conservative-bracket-pairing.md) | Conservative, stateless bracket and quote pairing | Accepted; amended by 0180 |
@@ -71,7 +71,7 @@ with every new ADR.
 | [0145](0145-files-from-outside-the-notes-folder.md) | Files from outside the notes folder are edited in place like notes | Accepted; amended by 0192 |
 | [0146](0146-save-as.md) | Save As writes the text to a chosen file and goes on editing that file | Accepted |
 | [0147](0147-plain-text-files.md) | Files not named like Markdown are edited as plain text | Accepted |
-| [0150](0150-an-in-window-menu-bar.md) | An in-window menu bar whose keys come from the keymap | Accepted; amended by 0170, 0175, 0180, 0185, 0190, 0191 |
+| [0150](0150-an-in-window-menu-bar.md) | An in-window menu bar whose keys come from the keymap | Accepted; amended by 0170, 0175, 0180, 0185, 0190, 0191, 0194 |
 | [0155](0155-recovery-snapshots-belong-to-their-instance.md) | Recovery snapshots belong to the instance that wrote them | Accepted |
 | [0160](0160-pinned-notes.md) | Notes can be pinned to a section above the date groups | Accepted |
 | [0170](0170-spell-checking-with-the-system-checker.md) | Spell checking with the system's checker | Accepted; amends 0001 and 0150; amended by 0175, 0180, 0190 |
@@ -85,3 +85,4 @@ with every new ADR.
 | [0191](0191-importing-notepads-unsaved-tabs.md) | Notepad's unsaved tabs can be imported as notes, offered once at startup | Accepted; amends 0082 and 0150 |
 | [0192](0192-recently-opened-files-in-the-sidebar.md) | Recently opened files stay in the sidebar | Accepted; amends 0145 |
 | [0193](0193-files-too-large-to-edit-open-read-only.md) | Files too large to edit open read-only, read in pieces | Accepted; amends 0007, 0012 and 0145 |
+| [0194](0194-collapsible-headings.md) | Sections fold under their headings | Accepted; amends 0030, 0041 and 0150 |

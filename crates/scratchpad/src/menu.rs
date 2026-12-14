@@ -224,17 +224,23 @@ pub fn shortcut(action: &dyn Action, target: &FocusHandle, window: &Window) -> O
 fn shortcut_text(binding: &KeyBinding) -> String {
     let keystrokes = binding.keystrokes().iter().map(|keystroke| {
         let modifiers = keystroke.modifiers();
+        // Windows reports Shift+[ as `{` and Shift+] as `}`; menus write the key pressed.
+        let (shifted, key) = match keystroke.key() {
+            "{" => (true, "["),
+            "}" => (true, "]"),
+            key => (false, key),
+        };
         let mut parts: Vec<String> = [
             (modifiers.control, "Ctrl"),
             (modifiers.alt, "Alt"),
-            (modifiers.shift, "Shift"),
+            (modifiers.shift || shifted, "Shift"),
             (modifiers.platform, "Win"),
         ]
         .into_iter()
         .filter(|&(held, _)| held)
         .map(|(_, name)| name.to_owned())
         .collect();
-        parts.push(key_name(keystroke.key()));
+        parts.push(key_name(key));
         parts.join("+")
     });
     keystrokes.collect::<Vec<_>>().join(", ")
@@ -278,6 +284,8 @@ mod tests {
         assert_eq!(text("secondary-0"), "Ctrl+0");
         assert_eq!(text("secondary-,"), "Ctrl+,");
         assert_eq!(text("secondary-\\"), "Ctrl+\\");
+        assert_eq!(text("ctrl-{"), "Ctrl+Shift+[");
+        assert_eq!(text("ctrl-}"), "Ctrl+Shift+]");
         assert_eq!(text("delete"), "Del");
         assert_eq!(text("shift-f3"), "Shift+F3");
         assert_eq!(text("ctrl-alt-enter"), "Ctrl+Alt+Enter");

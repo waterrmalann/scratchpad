@@ -17,7 +17,10 @@ use gpui::{
     deferred, div, point, prelude::*, px, relative,
 };
 
-use crate::actions::editor::{Copy, Cut, Delete, Paste, Redo, SelectAll, ToggleSourceMode, Undo};
+use crate::actions::editor::{
+    Copy, Cut, Delete, FoldAll, FoldSection, Paste, Redo, SelectAll, ToggleSourceMode, Undo,
+    UnfoldAll, UnfoldSection,
+};
 use crate::actions::view::{
     ResetZoom, ToggleAutoReplace, ToggleAutocorrect, ToggleSpellCheck, ToggleWordWrap, ZoomIn,
     ZoomOut, markdown_toggles,
@@ -320,6 +323,19 @@ impl MenuBar {
                 edit("Source mode", ToggleSourceMode)
                     .checked(self.editor.read(cx).source_mode())
                     .into(),
+                {
+                    let markdown = self.editor.read(cx).is_markdown();
+                    let entries = vec![
+                        edit("Fold section", FoldSection).enabled(markdown).into(),
+                        edit("Unfold section", UnfoldSection)
+                            .enabled(markdown)
+                            .into(),
+                        Entry::Separator,
+                        edit("Fold all", FoldAll).enabled(markdown).into(),
+                        edit("Unfold all", UnfoldAll).enabled(markdown).into(),
+                    ];
+                    submenu("Folding", entries).into()
+                },
                 item("Sidebar", ToggleSidebar)
                     .checked(self.sidebar_shown)
                     .into(),

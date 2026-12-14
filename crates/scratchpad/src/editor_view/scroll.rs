@@ -9,10 +9,26 @@ use std::ops::Range;
 use gpui::{Pixels, px};
 use scratchpad_editor::TextChange;
 
-/// Heights of laid-out logical lines (all of their wrapped rows).
+/// Heights of laid-out logical lines (all of their wrapped rows). Lines in folded sections are not shown
+/// (ADR 0194): walks step from one shown line to the next, over any number of hidden ones at once.
 pub(crate) trait LineHeights {
     fn line_count(&self) -> usize;
     fn height(&mut self, line: usize) -> Pixels;
+
+    /// The first line after `line` that is shown, or [`line_count`](Self::line_count) after the last.
+    fn next_line(&self, line: usize) -> usize {
+        line + 1
+    }
+
+    /// The last line before `line` that is shown; line 0 always is.
+    fn prev_line(&self, line: usize) -> Option<usize> {
+        line.checked_sub(1)
+    }
+
+    /// The last line shown.
+    fn last_line(&self) -> usize {
+        self.prev_line(self.line_count()).unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,15 +72,15 @@ impl ScrollAnchor {
         let mut line = anchor.line;
         while line < lines.line_count() && below < vp.height {
             below += lines.height(line);
-            line += 1;
+            line = lines.next_line(line);
         }
         if below >= vp.height {
             return anchor;
         }
         let mut total = below + anchor.offset + vp.top_padding;
         let mut line = anchor.line;
-        while line > 0 && total <= vp.height {
-            line -= 1;
+        while let Some(above) = lines.prev_line(line).filter(|_| total <= vp.height) {
+            line = above;
             total += lines.height(line);
         }
         if total <= vp.height {
@@ -153,11 +169,13 @@ impl ScrollAnchor {
             return None;
         }
         let mut top = -self.offset;
-        for above in self.line..line {
+        let mut above = self.line;
+        while above < line {
             top += lines.height(above);
             if top > limit {
                 return None;
             }
+            above = lines.next_line(above);
         }
         Some(top)
     }
@@ -167,17 +185,18 @@ impl ScrollAnchor {
     pub fn line_at(self, y: Pixels, lines: &mut impl LineHeights) -> (usize, Pixels) {
         let mut line = self.line;
         let mut top = -self.offset;
-        while y < top && line > 0 {
-            line -= 1;
+        while let Some(above) = lines.prev_line(line).filter(|_| y < top) {
+            line = above;
             top -= lines.height(line);
         }
-        while line + 1 < lines.line_count() {
+        loop {
+            let next = lines.next_line(line);
             let height = lines.height(line);
-            if y < top + height {
+            if next >= lines.line_count() || y < top + height {
                 break;
             }
             top += height;
-            line += 1;
+            line = next;
         }
         (line, y - top)
     }
@@ -198,13 +217,26 @@ impl ScrollAnchor {
 
     /// Moves the anchor to the line the offset points into.
     fn normalized(self, lines: &mut impl LineHeights, vp: &Viewport) -> Self {
-        let last = lines.line_count().saturating_sub(1);
+        let last = lines.last_line();
         let mut anchor = Self {
             line: self.line.min(last),
             ..self
         };
-        while anchor.offset < px(0.) && anchor.line > 0 {
-            anchor.line -= 1;
+        // In a section folded since: the top of its heading instead.
+        if let Some(shown) = lines
+            .prev_line(anchor.line + 1)
+            .filter(|&shown| shown != anchor.line)
+        {
+            anchor = Self {
+                line: shown,
+                offset: px(0.),
+            };
+        }
+        while let Some(above) = lines
+            .prev_line(anchor.line)
+            .filter(|_| anchor.offset < px(0.))
+        {
+            anchor.line = above;
             anchor.offset += lines.height(anchor.line);
         }
         if anchor.line == 0 {
@@ -216,7 +248,7 @@ impl ScrollAnchor {
                 break;
             }
             anchor.offset -= height;
-            anchor.line += 1;
+            anchor.line = lines.next_line(anchor.line);
         }
         anchor
     }
@@ -294,6 +326,54 @@ mod tests {
         let anchor = at(50_000, 0.).scrolled_by(px(35.), &mut lines, &VP);
         assert_eq!(anchor, at(50_001, 15.));
         assert!(lines.1 < 20, "measured {} lines", lines.1);
+    }
+
+    /// [`Heights`] with one range of lines folded away.
+    struct Folded(Heights, Range<usize>);
+
+    impl LineHeights for Folded {
+        fn line_count(&self) -> usize {
+            self.0.line_count()
+        }
+
+        fn height(&mut self, line: usize) -> Pixels {
+            assert!(!self.1.contains(&line), "measured hidden line {line}");
+            self.0.height(line)
+        }
+
+        fn next_line(&self, line: usize) -> usize {
+            if self.1.contains(&(line + 1)) {
+                self.1.end
+            } else {
+                line + 1
+            }
+        }
+
+        fn prev_line(&self, line: usize) -> Option<usize> {
+            let before = line.checked_sub(1)?;
+            Some(if self.1.contains(&before) {
+                self.1.start - 1
+            } else {
+                before
+            })
+        }
+    }
+
+    #[test]
+    fn folded_lines_take_no_room_and_are_stepped_over_at_once() {
+        // Lines 2 to 199,997 of 200,010 folded under line 1.
+        let mut lines = Folded(uniform(200_010), 2..199_998);
+        let anchor = at(0, 0.).scrolled_by(px(50.), &mut lines, &VP);
+        assert_eq!(anchor, at(199_998, 10.));
+        assert_eq!(at(0, 0.).line_at(px(45.), &mut lines), (199_998, px(5.)));
+        assert_eq!(
+            anchor.line_top(199_999, &mut lines, VP.height),
+            Some(px(10.))
+        );
+        // Scrolling back up past the fold, and an anchor inside it, which a fold since hides.
+        assert_eq!(anchor.scrolled_by(px(-40.), &mut lines, &VP), at(0, 10.));
+        assert_eq!(at(5_000, 7.).clamped(&mut lines, &VP), at(1, 0.));
+        assert!(lines.0.1 < 40, "measured {} lines", lines.0.1);
     }
 
     #[test]

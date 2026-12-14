@@ -8,6 +8,7 @@
 mod context_menu;
 mod element;
 mod find;
+mod folds;
 mod geometry;
 mod layout_cache;
 mod line_layout;
@@ -32,6 +33,7 @@ use crate::actions::editor::*;
 use crate::theme::{ActiveTheme, typography};
 use element::{EditorElement, HScrollbarLayout, ScrollbarLayout};
 pub use find::{BACKGROUND_SEARCH_BYTES, Direction, FindStatus, SEARCH_DEBOUNCE};
+use folds::Folds;
 use layout_cache::LayoutCache;
 use line_layout::{BaseStyle, KeyContext, LineLayout};
 use scroll::{LineHeights, ScrollAnchor, Viewport};
@@ -151,6 +153,13 @@ pub struct EditorView {
     /// When the last open task of the note was ticked with a click: its checked boxes shimmer
     /// for [`SHIMMER`].
     shimmer: Option<Instant>,
+    /// Folded sections (ADR 0194).
+    folds: Folds,
+    /// The section heading under the pointer, which shows its fold chevron.
+    hovered_heading: Option<usize>,
+    /// Where the last frame drew fold chevrons and the marks after folded headings, in window
+    /// coordinates, with the heading line each folds or unfolds.
+    fold_targets: Vec<(Bounds<Pixels>, usize)>,
 }
 
 /// How the next layout brings the cursor into view.
@@ -249,6 +258,9 @@ impl EditorView {
             pages: None,
             log_stamp: None,
             shimmer: None,
+            folds: Folds::default(),
+            hovered_heading: None,
+            fold_targets: Vec::new(),
         }
     }
 
@@ -265,6 +277,8 @@ impl EditorView {
         (self.editor, self.markdown) = open_document(buffer, self.markdown.options());
         self.editor.set_typed_replacements(auto_replace);
         self.layouts.clear();
+        self.folds.clear();
+        self.hovered_heading = None;
         self.synced_version = self.editor.buffer().version();
         self.scroll = ScrollAnchor::top(&viewport(self.bounds));
         self.scroll_x = px(0.);
@@ -480,6 +494,9 @@ impl EditorView {
             self.plain = !markdown;
             // Every line's key is checked again on the next layout.
             self.styled_for = None;
+            // Plain text has no sections.
+            self.folds.clear();
+            self.hovered_heading = None;
             // Plain text is not spell checked.
             self.spell_text_changed(true, cx);
             cx.notify();
@@ -599,7 +616,15 @@ impl EditorView {
         }
     }
 
+    /// After the selection moved: unfolds any section that now hides the cursor (a search match,
+    /// Go to line, undo), then shows the caret.
     fn selection_changed(&mut self, cx: &mut Context<Self>) {
+        self.reveal_cursor();
+        self.selection_shown(cx);
+    }
+
+    /// Shows the caret where the selection is now, solid while it moves.
+    fn selection_shown(&mut self, cx: &mut Context<Self>) {
         self.input_at.get_or_insert_with(Instant::now);
         // Typing and moving keep the caret solid; blinking resumes after a pause.
         self.cursor_visible = true;
@@ -610,7 +635,9 @@ impl EditorView {
     }
 
     fn motion(&mut self, motion: Motion, extend: bool, cx: &mut Context<Self>) {
+        let from = self.editor.selection().head;
         self.editor.move_cursor(motion, extend);
+        self.step_over_fold(from, extend);
         self.autoscroll = Some(Autoscroll::Cursor);
         self.selection_changed(cx);
     }
@@ -649,6 +676,7 @@ impl EditorView {
             }
             from = to;
         }
+        self.step_over_fold(head, extend);
         self.autoscroll = Some(Autoscroll::Cursor);
         self.selection_changed(cx);
     }
@@ -688,16 +716,30 @@ impl EditorView {
                 for change in changes {
                     self.layouts.apply_change(change);
                     self.scroll.apply_change(change);
+                    self.folds.apply_change(change);
                 }
             }
-            None => self.layouts.clear(),
+            None => {
+                self.layouts.clear();
+                self.folds.clear();
+            }
         }
+        // Its line may have moved.
+        self.hovered_heading = None;
         self.synced_version = buffer.version();
+    }
+
+    /// Brings the folds up to date with the buffer: [`sync_layouts`](Self::sync_layouts), then
+    /// the lines they hide.
+    fn sync_folds(&mut self) {
+        self.sync_layouts();
+        let markdown = (!self.plain).then_some(&mut self.markdown);
+        self.folds.update(self.editor.buffer(), markdown);
     }
 
     /// The document's laid-out lines and the scroll anchor, in sync with the buffer and selection.
     fn lines<'a>(&'a mut self, window: &'a Window) -> (Lines<'a>, &'a mut ScrollAnchor) {
-        self.sync_layouts();
+        self.sync_folds();
         // Live preview shows markers depending on the selection; source mode shows them all.
         let selection = (!self.source_mode && !self.plain).then(|| self.editor.selection());
         let styled_for = Some((self.editor.buffer().version(), selection));
@@ -716,6 +758,7 @@ impl EditorView {
                 text_system: window.text_system(),
             },
             cache: &mut self.layouts,
+            folds: &self.folds,
         };
         (lines, &mut self.scroll)
     }
@@ -835,9 +878,11 @@ impl EditorView {
         self.selection_changed(cx);
     }
 
+    /// Selects the whole note, folded sections and all: their text stays hidden, as in
+    /// VS Code, rather than unfolding the last one for the cursor at the end.
     fn select_all(&mut self, cx: &mut Context<Self>) {
         self.editor.select_all();
-        self.selection_changed(cx);
+        self.selection_shown(cx);
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
@@ -871,6 +916,10 @@ impl EditorView {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle);
         let previous_click = self.click_offset.take();
+        if let Some(heading) = self.fold_target_at(event.position) {
+            self.toggle_fold(heading, cx);
+            return;
+        }
         if event.click_count <= 1 && !event.modifiers.shift {
             // A read-only note's task boxes are text like any other: the click places the cursor.
             if !self.read_only
@@ -1102,6 +1151,8 @@ impl EditorView {
         if matches!(self.drag, Some(Drag::Select { .. })) {
             self.extend_drag_selection(window, cx);
         }
+        // Another heading may be under the pointer now.
+        self.hover(Some(event.position), window, cx);
         cx.notify();
     }
 
@@ -1147,6 +1198,7 @@ impl EditorView {
         // After an edit, the lines painted last may no longer all exist.
         let count = lines.line_count();
         let widest = (visible.start.min(count)..visible.end.min(count))
+            .filter(|&line| !lines.folds.is_hidden(line))
             .map(|line| lines.layout(line).end_x())
             .fold(px(0.), Pixels::max);
         (widest - width).max(px(0.))
@@ -1204,7 +1256,11 @@ impl EditorView {
         *scroll = if position <= 0. {
             ScrollAnchor::top(&vp)
         } else {
-            let line = (position as usize).min(lines.line_count() - 1);
+            // The position counts the lines shown, not those in folded sections.
+            let line = lines
+                .folds
+                .line_at_shown(position as usize)
+                .min(lines.last_line());
             let offset = lines.height(line) * position.fract();
             ScrollAnchor { line, offset }.clamped(&mut lines, &vp)
         };
@@ -1380,6 +1436,10 @@ impl Render for EditorView {
                 this.markdown_command(cx, |editor, _| editor.insert_link())
             }))
             .on_action(cx.listener(|this, _: &ToggleSourceMode, _, cx| this.toggle_source_mode(cx)))
+            .on_action(cx.listener(|this, _: &FoldSection, _, cx| this.fold_at_cursor(cx)))
+            .on_action(cx.listener(|this, _: &UnfoldSection, _, cx| this.unfold_at_cursor(cx)))
+            .on_action(cx.listener(|this, _: &FoldAll, _, cx| this.fold_all(cx)))
+            .on_action(cx.listener(|this, _: &UnfoldAll, _, cx| this.unfold_all(cx)))
             .on_action(cx.listener(|this, _: &OpenContextMenu, window, cx| {
                 this.open_context_menu_at_cursor(window, cx)
             }))
@@ -1532,6 +1592,8 @@ struct Lines<'a> {
     /// What the lines' keys are built from.
     cx: KeyContext<'a>,
     cache: &'a mut LayoutCache,
+    /// The folded sections, up to date with `buffer`.
+    folds: &'a Folds,
 }
 
 impl Lines<'_> {
@@ -1607,7 +1669,18 @@ impl LineHeights for Lines<'_> {
     }
 
     fn height(&mut self, line: usize) -> Pixels {
+        if self.folds.is_hidden(line) {
+            return px(0.);
+        }
         self.layout(line).height()
+    }
+
+    fn next_line(&self, line: usize) -> usize {
+        self.folds.next_line(line)
+    }
+
+    fn prev_line(&self, line: usize) -> Option<usize> {
+        self.folds.prev_line(line)
     }
 }
 
@@ -1636,17 +1709,20 @@ fn vertical_target(
         if distance > px(0.) {
             if row + 1 < layout.row_count() {
                 row += 1;
-            } else if line + 1 < buffer.line_count() {
-                line += 1;
+            } else if lines.next_line(line) < buffer.line_count() {
+                line = lines.next_line(line);
                 layout = lines.layout(line);
                 row = 0;
+            } else if lines.folds.is_hidden(buffer.line_count() - 1) {
+                // A fold runs to the end: stay on the last line shown.
+                return (buffer.line_end(line), x);
             } else {
                 return (buffer.end(), x);
             }
         } else if row > 0 {
             row -= 1;
-        } else if line > 0 {
-            line -= 1;
+        } else if let Some(above) = lines.prev_line(line) {
+            line = above;
             layout = lines.layout(line);
             row = layout.row_count() - 1;
         } else {
