@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent,
     SharedString, Subscription, Task, UTF16Selection, Window, div, font, prelude::*, px,
 };
 use scratchpad_core::PageIndex;
@@ -914,7 +914,7 @@ impl EditorView {
     // --- Mouse ---
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         let previous_click = self.click_offset.take();
         if let Some(heading) = self.fold_target_at(event.position) {
             self.toggle_fold(heading, cx);
@@ -929,7 +929,7 @@ impl EditorView {
                 self.toggle_task(task_box, cx);
                 return;
             }
-            if event.modifiers.secondary()
+            if event.modifiers.secondary(cx)
                 && let Some(link) = self.link_at(event.position, window)
             {
                 match link {
@@ -1133,7 +1133,7 @@ impl EditorView {
         Point::new(x, overshoot(position.y, bounds.top(), bounds.bottom()))
     }
 
-    fn scroll_wheel(&mut self, event: &ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
+    fn scroll_wheel(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
         if event.modifiers.control {
             self.zoom_wheel(event.delta, cx);
             return;

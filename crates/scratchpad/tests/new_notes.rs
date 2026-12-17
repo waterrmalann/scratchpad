@@ -443,7 +443,7 @@ fn a_note_renamed_while_it_loads_still_opens(cx: &mut TestAppContext) {
 
     assert_eq!(editor_text(&root, cx), "Meeting\nagenda");
     let editor = common::editor(&root, cx);
-    cx.update(|window, cx| window.focus(&editor.focus_handle(cx)));
+    cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
     cx.simulate_keystrokes("ctrl-end");
     cx.simulate_input(" and plans");
     cx.simulate_keystrokes("ctrl-s");

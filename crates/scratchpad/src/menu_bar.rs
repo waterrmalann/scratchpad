@@ -375,7 +375,7 @@ impl MenuBar {
                     this.close(!window.is_window_active(), window, cx)
                 }),
             });
-            window.focus(&self.focus_handle);
+            window.focus(&self.focus_handle, cx);
         }
         self.switch(index, from_keyboard, cx);
     }
@@ -410,7 +410,7 @@ impl MenuBar {
         if let Some(open) = self.open.take() {
             if restore_focus {
                 let focus = open.restore_focus.and_then(|focus| focus.upgrade());
-                window.focus(&focus.unwrap_or_else(|| self.editor.focus_handle(cx)));
+                window.focus(&focus.unwrap_or_else(|| self.editor.focus_handle(cx)), cx);
             }
             cx.notify();
         }
@@ -432,7 +432,7 @@ impl MenuBar {
         // Focus first: the action goes where its key would have gone, or to the note.
         self.close(!on_note, window, cx);
         if on_note {
-            window.focus(&self.editor.focus_handle(cx));
+            window.focus(&self.editor.focus_handle(cx), cx);
         }
         window.dispatch_action(action.boxed_clone(), cx);
     }

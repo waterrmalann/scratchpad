@@ -81,7 +81,7 @@ impl Find<'_> {
         let focus = self
             .editor
             .read_with(self.cx, |editor, cx| editor.focus_handle(cx));
-        self.cx.update(|window, _| window.focus(&focus));
+        self.cx.update(|window, cx| window.focus(&focus, cx));
         self.cx.run_until_parked();
     }
 

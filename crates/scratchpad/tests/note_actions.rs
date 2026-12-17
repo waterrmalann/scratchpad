@@ -193,9 +193,11 @@ fn escape_closes_the_context_menu_without_acting(cx: &mut TestAppContext) {
     let events = EventLog::new(&notes, cx);
 
     right_click("note:Ideas", cx);
+    let delete = common::center_of("menu:Delete", cx);
     cx.simulate_keystrokes("escape");
     // The menu is gone, so clicks land on the rows underneath (which only open the note).
-    click("menu:Delete", cx);
+    assert!(!common::is_rendered("menu:Delete", cx));
+    common::click_at(delete, cx);
     click("note:Ideas", cx);
     assert_eq!(cx.pending_prompt(), None);
 

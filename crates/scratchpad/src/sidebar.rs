@@ -219,8 +219,8 @@ impl Sidebar {
     }
 
     /// Moves focus to the note list, e.g. when the sidebar is shown from the keyboard.
-    pub fn focus_list(&self, window: &mut Window) {
-        window.focus(&self.list_focus);
+    pub fn focus_list(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.list_focus, cx);
     }
 
     /// Moves focus to the search field and selects its text (Ctrl+P, Ctrl+Shift+F).
@@ -229,7 +229,7 @@ impl Sidebar {
         if !search.is_focused(window) {
             self.focus_before_search = window.focused(cx);
         }
-        window.focus(&search);
+        window.focus(&search, cx);
         self.search.update(cx, |search, cx| search.select_all(cx));
     }
 
@@ -261,8 +261,8 @@ impl Sidebar {
             TextInputEvent::Cancelled => {
                 search.update(cx, |search, cx| search.set_text("", cx));
                 match self.focus_before_search.take() {
-                    Some(previous) => window.focus(&previous),
-                    None => window.focus(&self.list_focus),
+                    Some(previous) => window.focus(&previous, cx),
+                    None => window.focus(&self.list_focus, cx),
                 }
             }
         }
@@ -284,7 +284,7 @@ impl Sidebar {
     }
 
     fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.list_focus);
+        window.focus(&self.list_focus, cx);
         self.notes.update(cx, |notes, cx| notes.select(&path, cx));
         if self.notes.read(cx).is_searching() {
             cx.emit(SidebarEvent::HitOpened);
@@ -392,7 +392,7 @@ impl Sidebar {
                 this.finish_rename(true, window, cx)
             }),
         ];
-        window.focus(&input_focus);
+        window.focus(&input_focus, cx);
         self.rename = Some(Rename {
             path,
             input,
@@ -423,7 +423,7 @@ impl Sidebar {
             }
         }
         if rename.input.focus_handle(cx).is_focused(window) {
-            window.focus(&self.list_focus);
+            window.focus(&self.list_focus, cx);
         }
         cx.notify();
     }
@@ -478,7 +478,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.menu = Some(ContextMenu {
             path,
             position,
@@ -493,7 +493,7 @@ impl Sidebar {
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = self.menu.take() {
             if menu.focus.is_focused(window) {
-                window.focus(&self.list_focus);
+                window.focus(&self.list_focus, cx);
             }
             cx.notify();
         }
@@ -684,7 +684,7 @@ impl Sidebar {
             .border_1()
             .border_color(if focused { theme.accent } else { theme.border })
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                window.focus(&this.search.focus_handle(cx))
+                window.focus(&this.search.focus_handle(cx), cx)
             }))
             .child(
                 div()
@@ -717,7 +717,7 @@ impl Sidebar {
                         })
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.search.update(cx, |search, cx| search.set_text("", cx));
-                            window.focus(&this.search.focus_handle(cx));
+                            window.focus(&this.search.focus_handle(cx), cx);
                             // Not the field's own click handler.
                             cx.stop_propagation();
                         }))
@@ -1099,7 +1099,7 @@ impl Render for Sidebar {
             .relative()
             // Docked in a window too narrow for this width, it gives way to the note
             // (`MIN_NOTE_WIDTH`); the width is kept for a wider window.
-            .flex_shrink()
+            .flex_shrink_1()
             .min_w(MIN_SIDEBAR_WIDTH)
             .w(self.width)
             .h_full()
@@ -1183,7 +1183,7 @@ impl Render for Sidebar {
                             )
                             .size_full()
                             .pb_2()
-                            .track_scroll(self.scroll.clone()),
+                            .track_scroll(&self.scroll),
                         )
                     }),
             )

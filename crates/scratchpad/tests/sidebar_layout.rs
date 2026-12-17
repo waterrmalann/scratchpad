@@ -246,8 +246,11 @@ fn a_context_menu_closes_with_the_sidebar(cx: &mut TestAppContext) {
     let (_root, cx) = common::open_main_window_in(dir.path(), cx);
 
     right_click("note:Ideas", cx);
+    let delete = common::center_of("menu:Delete", cx);
     cx.simulate_keystrokes("ctrl-\\ ctrl-\\");
-    // The menu did not come back with the sidebar: the click lands on the row underneath.
-    click("menu:Delete", cx);
+    // The menu did not come back with the sidebar: a click where Delete was lands on the row
+    // underneath.
+    assert!(!common::is_rendered("menu:Delete", cx));
+    common::click_at(delete, cx);
     assert_eq!(cx.pending_prompt(), None);
 }

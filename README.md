@@ -139,7 +139,7 @@ scratchpad/
 
 ## Build
 
-To build it yourself you need Windows 10/11, [Rust](https://www.rust-lang.org/tools/install) (MSVC toolchain) and the Windows SDK.
+To build it yourself you need Windows 10/11, a recent stable [Rust](https://www.rust-lang.org/tools/install) (MSVC toolchain; GPUI needs newer than 1.95, so run `rustup update stable` if the build fails in `gpui-macros`) and the Windows SDK.
 
 ```powershell
 git clone https://github.com/waterrmalann/scratchpad.git
@@ -181,7 +181,7 @@ cargo fmt --all --check                                 # must be clean
 
 ## Performance
 
-Typing and scrolling take about 5 ms from input to paint in a 10 MB note. Startup is about 440 ms, almost all of it GPUI and the graphics driver. Budgets, numbers and how to measure them (`scripts/measure.ps1`) are in [docs/performance.md](docs/performance.md).
+Typing and scrolling take about 5 ms from input to paint in a 10 MB note. Startup is about 300 ms, almost all of it GPUI and the graphics driver. Budgets, numbers and how to measure them (`scripts/measure.ps1`) are in [docs/performance.md](docs/performance.md).
 
 ## Design decisions
 

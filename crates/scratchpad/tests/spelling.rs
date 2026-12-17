@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use gpui::{
     AppContext, Bounds, Entity, EntityInputHandler, Focusable, Modifiers, MouseButton, Pixels,
-    Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
-    size,
+    Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase, VisualTestContext,
+    point, px, size,
 };
 use scratchpad::actions::view::{ToggleAutocorrect, ToggleSpellCheck};
 use scratchpad::editor_view::EditorView;
@@ -227,11 +227,12 @@ fn scrolling_checks_lines_not_checked_yet(cx: &mut TestAppContext) {
     let (editor, cx) = open(cx, &text);
     assert_eq!(misspelled(&editor, cx), Vec::<String>::new());
     let pane = cx.debug_bounds("editor-pane").unwrap();
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: pane.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-1_000_000.))),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
     });
     cx.run_until_parked();
     assert_eq!(misspelled(&editor, cx), ["zorp"]);
@@ -538,11 +539,12 @@ impl Backend for Broken {
 
 #[gpui::test]
 fn a_checker_that_stops_turns_spelling_off(cx: &mut TestAppContext) {
-    // On a real thread: its end is what is noticed.
+    // On a real thread: its end is what is noticed. GPUI's test scheduler flags work from other
+    // threads unless parking is allowed, so allow it before the thread starts.
+    cx.executor().allow_parking();
     cx.update(|cx| spelling::set_speller(Speller::start(|| Some(Box::new(Broken))), cx));
     let (root, cx) = common::open_main_window(cx);
     let editor = common::editor(&root, cx);
-    cx.executor().allow_parking();
     editor.update(cx, |editor, cx| editor.set_text("the quikc fox", cx));
     let available = |cx: &mut VisualTestContext| cx.update(|_, cx| spelling::is_available(cx));
     for _ in 0..500 {

@@ -16,7 +16,7 @@ const MS: Duration = Duration::from_millis(1);
 
 fn focus_editor(root: &Entity<AppWindow>, cx: &mut VisualTestContext) {
     let editor = common::editor(root, cx);
-    cx.update(|window, cx| window.focus(&editor.focus_handle(cx)));
+    cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
 }
 
 /// Opens the app on a folder with `Ideas` (newest, so it opens at startup) and `Meeting`, and

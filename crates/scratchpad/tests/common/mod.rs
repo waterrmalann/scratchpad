@@ -95,8 +95,11 @@ pub fn open_with(
         .as_deref()
         .map(Config::load)
         .unwrap_or_default();
-    let window =
-        cx.update(|cx| scratchpad::open_main_window(storage, config, cx).expect("open window"));
+    let opening = cx.update(|cx| scratchpad::open_main_window(storage, config, cx));
+    let window = cx
+        .foreground_executor()
+        .block_test(opening)
+        .expect("open window");
     let root = window.root(cx).expect("main window root view");
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     // Like the real app's window after launch; focus-out events need an active window.
@@ -231,17 +234,29 @@ pub fn titles_on_disk(dir: &Path) -> Vec<String> {
     titles
 }
 
-/// The centre of the element tagged with `.debug_selector(|| selector)`, which must have been
-/// rendered. GPUI never forgets recorded bounds, so this cannot prove an element is gone.
+/// The centre of the element tagged with `.debug_selector(|| selector)`, which must be rendered
+/// in the last frame.
 pub fn center_of(selector: &str, cx: &mut VisualTestContext) -> Point<gpui::Pixels> {
     let selector: &'static str = selector.to_owned().leak();
     cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} was never rendered"))
+        .unwrap_or_else(|| panic!("{selector} is not rendered"))
         .center()
+}
+
+/// Whether the element tagged with `.debug_selector(|| selector)` was drawn in the last frame.
+/// GPUI keeps only the last frame's bounds, so this proves an element is gone.
+pub fn is_rendered(selector: &str, cx: &mut VisualTestContext) -> bool {
+    let selector: &'static str = selector.to_owned().leak();
+    cx.debug_bounds(selector).is_some()
 }
 
 pub fn click(selector: &str, cx: &mut VisualTestContext) {
     let position = center_of(selector, cx);
+    click_at(position, cx);
+}
+
+/// Clicks at `position`, e.g. where an element was before it went away.
+pub fn click_at(position: Point<gpui::Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_click(position, Modifiers::none());
 }
 

@@ -76,7 +76,7 @@ pub fn update(cx: &mut App, change: impl FnOnce(&mut Config)) {
     let timer = cx.background_executor().timer(SAVE_DELAY);
     let save = cx.spawn(async move |cx| {
         timer.await;
-        cx.update(save_now).ok();
+        cx.update(save_now);
     });
     cx.global_mut::<Settings>().save_task = Some(save);
 }

@@ -6,15 +6,15 @@ release builds, usually while other builds ran: they are medians with ranges, no
 
 ## Budgets and where we are
 
-| Metric | Budget (PLAN §37) | Now (2026-10-09) |
+| Metric | Budget (PLAN §37) | Now |
 | --- | --- | --- |
-| Warm start to first frame | < 100 ms (cold < 250 ms) | 438 ms median (432-481) |
-| Input to render | < 16 ms | 4.5 ms p50, 12.6 ms max (10 MB note) |
-| Idle memory | < 50 MB (stretch < 30 MB) | 52 MB working set, 77 MB private |
+| Warm start to first frame | < 100 ms (cold < 250 ms) | 304 ms median (295-313), 2026-12-16 |
+| Input to render | < 16 ms | 4.5 ms p50, 12.6 ms max (10 MB note), 2026-10-09 |
+| Idle memory | < 50 MB (stretch < 30 MB) | 58 MB working set, 69 MB private, 2026-12-16 |
 | 1 / 5 / 10 MB notes | usable | typing and scrolling as above |
 
 Startup and private bytes are over budget, and nearly all of both is GPUI and the graphics driver,
-not Scratchpad (ADR 0110, ADR 0113).
+not Scratchpad (ADR 0110, ADR 0113, ADR 0195).
 
 ## How to measure
 
@@ -34,25 +34,41 @@ not Scratchpad (ADR 0110, ADR 0113).
 
 ## Startup
 
-Median of 7 runs each, alternating builds, machine ~16 % busy (ms from process creation):
+GPUI 0.3 (ADR 0195), median of 9 rounds alternating builds, machine 6-15 % busy, 2026-12-16 (ms
+from process creation):
+
+| Build | `main` | Device created | Platform ready | Window | First frame | Note shown |
+| --- | --- | --- | --- | --- | --- | --- |
+| GPUI 0.2.2 (7bfb6f0) | 15 | 418 | 483 | 522 | 527 (519-542) | 526 |
+| GPUI 0.3.0, font warm-up kept | 16 | 406 | 406 | 455 | 456 (448-473) | 459 |
+| Now: GPUI 0.3.0, no warm-up | 16 | 253 | 253 | 301 | 304 (295-313) | 303 |
+
+GPUI's platform initialisation now takes ~235 ms after `main`: a DXGI factory and one Direct3D 11
+device (mostly loading the NVIDIA driver); DirectWrite's font collection loads without an update
+check and costs next to nothing. GPUI then creates the window in ~50 ms. Our code before the first
+frame takes under 10 ms; the note is read after the window exists. The 0.2.2 build was ~90 ms slower
+than in the earlier pass below, so compare rows within one table only.
+
+GPUI 0.2.2, median of 7 runs each, alternating builds, machine ~16 % busy, 2026-10-09:
 
 | Build | `main` | Device created | Platform ready | Window | First frame | Note shown |
 | --- | --- | --- | --- | --- | --- | --- |
 | Before (11bb693) | 15 | 331 | - | 537 | 539-541 | 540-545 |
-| Now | 16 | 334 | 391-396 | 437 | 438-439 | 442-443 |
-| Now, 10 MB note | 16 | 343 | 402 | 457 | 460 | 499 (before: 613) |
+| Font warm-up (ADR 0110) | 16 | 334 | 391-396 | 437 | 438-439 | 442-443 |
+| Font warm-up, 10 MB note | 16 | 343 | 402 | 457 | 460 | 499 (before: 613) |
 
-GPUI's platform initialisation takes ~375 ms: a DXGI factory, two Direct3D 11 device creations
-(~180 + ~115 ms on the NVIDIA GPU) and DirectWrite's font collection, which now loads on a helper
-thread meanwhile (~160 -> ~55 ms on the main thread). GPUI then creates the window in ~45 ms. Our
-code before the first frame takes under 10 ms; the note is read after the window exists. What was
-tried and rejected (adapter choice, holding a device, DirectComposition) is in ADR 0110.
+Then, GPUI created two Direct3D 11 devices (~180 + ~115 ms on the NVIDIA GPU) and loaded
+DirectWrite's font collection with an update check, which a helper thread started early
+(~160 -> ~55 ms on the main thread). What was tried and rejected (adapter choice, holding a device,
+DirectComposition) is in ADR 0110.
 
 ## Memory
 
-Idle with one short note: 52 MB working set, 77 MB private bytes (unchanged by this pass). An empty
-GPUI window costs 48-53 / 74-76 MB on its own, a Direct3D device alone ~30 / ~40 MB; Scratchpad's
-own share is 2-4 MB (ADR 0113). With a 10 MB note open: 79 / 104 MB. What the app keeps after use is
+Idle with one short note, 3 s after start: 58 MB working set, 69 MB private bytes with GPUI 0.3
+(2026-12-16; the 0.2.2 build measured 59 / 87 MB in the same session: its second Direct3D device
+kept ~18 MB of driver state, ADR 0195). Earlier, with GPUI 0.2.2 (2026-10-09): 52 / 77 MB idle; an
+empty GPUI window cost 48-53 / 74-76 MB on its own, a Direct3D device alone ~30 / ~40 MB;
+Scratchpad's own share is 2-4 MB (ADR 0113). With a 10 MB note open: 79 / 104 MB (GPUI 0.2.2). What the app keeps after use is
 bounded: layout cache (ADR 0030), note search cache freed when the search closes, undo history 32 MiB
 of text (ADR 0112), saves and recovery snapshots share the rope (ADR 0111).
 
@@ -141,4 +157,7 @@ highlights, math and shortcodes parses in 30.4 ms and 50 such lines style in 95 
 
 `target/release/scratchpad.exe` is 8.0 MB (icon and version resource ~12 KB); the MSI is ~2.9 MB
 (release 1.0.0, measured 2026-11-11). The highlights, math and emoji shortcodes of ADR 0190 add
-113 KB (8,490,496 → 8,606,208 bytes): the shortcode table and the new code.
+113 KB (8,490,496 → 8,606,208 bytes): the shortcode table and the new code. GPUI 0.3 (ADR 0195)
+takes the executable from 8.8 to 11.2 MB (2026-12-16): regular expressions in GPUI's SVG renderer
+(~0.55 MB), `usvg`'s new text shaper (~0.5 MB), `jiff` (~0.25 MB), accessibility (~0.2 MB) and
+GPUI's own growth (~0.25 MB); the breakdown is in ADR 0195. The MSI was not re-measured.

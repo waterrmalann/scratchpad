@@ -22,8 +22,8 @@ fn window_renders_before_the_notes_are_listed(cx: &mut TestAppContext) {
     let data = tempfile::tempdir().unwrap();
     let storage = common::storage(dir.path(), data.path());
     cx.update(scratchpad::init);
-    let window =
-        cx.update(|cx| scratchpad::open_main_window(storage, Default::default(), cx).unwrap());
+    let opening = cx.update(|cx| scratchpad::open_main_window(storage, Default::default(), cx));
+    let window = cx.foreground_executor().block_test(opening).unwrap();
     let root = window.root(cx).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     let notes = common::notes(&root, cx);

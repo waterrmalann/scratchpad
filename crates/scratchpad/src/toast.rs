@@ -41,7 +41,7 @@ fn show(message: SharedString, cx: &mut App) {
     let timer = cx.background_executor().timer(TOAST_DURATION);
     let dismiss = cx.spawn(async move |cx| {
         timer.await;
-        cx.update(dismiss).ok();
+        cx.update(dismiss);
     });
     cx.set_global(Toast {
         message,

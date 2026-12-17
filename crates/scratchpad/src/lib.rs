@@ -3,6 +3,19 @@
 //! All app code lives in this library so integration tests can drive the real views in a
 //! headless GPUI test window; `main.rs` only calls [`run`].
 
+/// The keys of a binding that uses the platform's command modifier: Ctrl on Windows and Linux,
+/// Cmd on macOS. `secondary!("shift-s")` is `"ctrl-shift-s"` here. GPUI's `secondary-` prefix
+/// needs the running app to resolve, and `KeyBinding::new` (no app at hand) rejects it.
+macro_rules! secondary {
+    ($keys:literal) => {{
+        #[cfg(target_os = "macos")]
+        let keys = concat!("cmd-", $keys);
+        #[cfg(not(target_os = "macos"))]
+        let keys = concat!("ctrl-", $keys);
+        keys
+    }};
+}
+
 pub mod actions;
 mod app;
 pub mod app_window;
@@ -24,8 +37,6 @@ pub mod status_bar;
 pub mod text_input;
 pub mod theme;
 pub mod toast;
-#[cfg(windows)]
-mod warm_up;
 
 pub use app::{Storage, init, open_file_argument, open_main_window, run};
 pub use app_window::AppWindow;

@@ -110,7 +110,7 @@ impl SettingsPanel {
             close_focus: cx.focus_handle(),
             _picking: None,
         };
-        window.focus(&panel.theme_focus);
+        window.focus(&panel.theme_focus, cx);
         panel
     }
 
@@ -124,7 +124,7 @@ impl SettingsPanel {
         controls
     }
 
-    fn move_focus(&self, forward: bool, window: &mut Window) {
+    fn move_focus(&self, forward: bool, window: &mut Window, cx: &mut App) {
         let controls = self.controls();
         let count = controls.len();
         let next = match controls.iter().position(|handle| handle.is_focused(window)) {
@@ -133,20 +133,20 @@ impl SettingsPanel {
             None if forward => 0,
             None => count - 1,
         };
-        window.focus(controls[next]);
+        window.focus(controls[next], cx);
     }
 
-    fn focus_next(&mut self, _: &FocusNextControl, window: &mut Window, _: &mut Context<Self>) {
-        self.move_focus(true, window);
+    fn focus_next(&mut self, _: &FocusNextControl, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(true, window, cx);
     }
 
     fn focus_previous(
         &mut self,
         _: &FocusPreviousControl,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        self.move_focus(false, window);
+        self.move_focus(false, window, cx);
     }
 
     fn close(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {

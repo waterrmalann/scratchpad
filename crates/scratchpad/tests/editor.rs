@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use gpui::{
     Bounds, ClipboardItem, Entity, EntityInputHandler, Focusable, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext,
-    TouchPhase, VisualTestContext, point, px, size,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource,
+    TestAppContext, TouchPhase, VisualTestContext, point, px, size,
 };
 use scratchpad::editor_view::{EditorEvent, EditorView};
 
@@ -225,10 +225,10 @@ fn losing_focus_ends_the_undo_step(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     cx.simulate_input("ab");
-    cx.update(|window, _| window.blur());
+    cx.update(|window, cx| window.blur(cx));
     cx.run_until_parked();
     let focus = editor.read_with(cx, |editor, cx| editor.focus_handle(cx));
-    cx.update(|window, _| window.focus(&focus));
+    cx.update(|window, cx| window.focus(&focus, cx));
     cx.run_until_parked();
     cx.simulate_input("cd");
     // Switching to another window counts too.
@@ -776,11 +776,12 @@ fn the_wheel_scrolls_without_moving_the_cursor(cx: &mut TestAppContext) {
     let (editor, cx) = open_editor(cx, &numbered_lines(500));
     let pane = cx.debug_bounds("editor-pane").unwrap();
     let wheel = |delta_y: f32, cx: &mut VisualTestContext| {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: pane.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta_y))),
             modifiers: Modifiers::none(),
             touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
         })
     };
 

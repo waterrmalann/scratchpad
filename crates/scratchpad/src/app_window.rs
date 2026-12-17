@@ -172,7 +172,7 @@ impl AppWindow {
         let session =
             cx.new(|cx| Session::new(notes.clone(), editor.clone(), &storage, window, cx));
         let editor_pane = cx.new(|cx| EditorPane::new(editor.clone(), session.clone(), window, cx));
-        window.focus(&editor.focus_handle(cx));
+        window.focus(&editor.focus_handle(cx), cx);
         let sidebar = cx.new(|cx| {
             let mut sidebar = Sidebar::new(notes.clone(), window, cx);
             if let Some(width) = sidebar_width {
@@ -191,7 +191,7 @@ impl AppWindow {
                 theme::system_appearance_changed(window.appearance(), cx);
             }),
             cx.subscribe_in(&sidebar, window, |this, _, event, window, cx| match event {
-                SidebarEvent::FocusEditor => window.focus(&this.editor_pane.focus_handle(cx)),
+                SidebarEvent::FocusEditor => window.focus(&this.editor_pane.focus_handle(cx), cx),
                 SidebarEvent::NoteChosen => {
                     if this.sidebar_mode(cx) == SidebarMode::Overlay {
                         this.hide_sidebar_overlay(window, cx);
@@ -224,7 +224,7 @@ impl AppWindow {
             // Deferred: this runs while the window is drawn, when focusing would not redraw it.
             cx.on_focus_lost(window, |_, window, cx| {
                 cx.defer_in(window, |this, window, cx| {
-                    window.focus(&this.editor_pane.focus_handle(cx))
+                    window.focus(&this.editor_pane.focus_handle(cx), cx)
                 })
             }),
             // Another program may have changed the pages of a file's folder, which is not watched.
@@ -373,9 +373,7 @@ impl AppWindow {
         let reading = cx.background_spawn(async move { PageIndex::read(&dir) });
         self.pages_task = Some(cx.spawn(async move |_, cx| match reading.await {
             Ok(pages) => {
-                editor
-                    .update(cx, |editor, cx| editor.set_pages(Some(Arc::new(pages)), cx))
-                    .ok();
+                editor.update(cx, |editor, cx| editor.set_pages(Some(Arc::new(pages)), cx));
             }
             Err(error) => tracing::warn!(%error, "not resolving wikilinks"),
         }));
@@ -531,9 +529,7 @@ impl AppWindow {
         let notes = self.notes.clone();
         cx.spawn(async move |_, cx| {
             if let Some(path) = picked.await {
-                notes
-                    .update(cx, |notes, cx| notes.open_file(&path, cx))
-                    .ok();
+                notes.update(cx, |notes, cx| notes.open_file(&path, cx));
             }
         })
         .detach();
@@ -549,9 +545,7 @@ impl AppWindow {
         let picked = file_dialogs::pick_new_path(&dir, &name, cx);
         cx.spawn(async move |_, cx| {
             let path = picked.await;
-            session
-                .update(cx, |session, cx| session.finish_save_as(path, cx))
-                .ok();
+            session.update(cx, |session, cx| session.finish_save_as(path, cx));
         })
         .detach();
     }
@@ -654,7 +648,8 @@ impl AppWindow {
             SidebarMode::Overlay => self.sidebar_overlay = false,
             SidebarMode::Hidden if self.narrow => {
                 self.sidebar_overlay = true;
-                self.sidebar.read(cx).focus_list(window);
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.focus_list(window, cx));
             }
             SidebarMode::Hidden => settings::update(cx, |config| config.sidebar_collapsed = false),
         }
@@ -680,7 +675,7 @@ impl AppWindow {
         editor.update(cx, |editor, cx| editor.close_context_menu(cx));
         let hidden = mode == SidebarMode::Hidden;
         if hidden && self.sidebar.read(cx).contains_focus(window, cx) {
-            window.focus(&self.editor_pane.focus_handle(cx));
+            window.focus(&self.editor_pane.focus_handle(cx), cx);
         }
         self.editor_pane
             .update(cx, |pane, cx| pane.set_sidebar_button(hidden, cx));
@@ -772,7 +767,7 @@ impl AppWindow {
     /// Closes the settings panel, if open, and puts the caret back in the note.
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.take().is_some() {
-            window.focus(&self.editor_pane.focus_handle(cx));
+            window.focus(&self.editor_pane.focus_handle(cx), cx);
             cx.notify();
         }
     }

@@ -7,9 +7,9 @@ use std::time::Instant;
 use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId,
     ElementInputHandler, Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    IntoElement, LayoutId, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Pixels, ScrollWheelEvent, Style, UnderlineStyle, Window, fill,
-    point, px, quad, relative, size, transparent_black,
+    LayoutId, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathBuilder, Pixels, ScrollEvent, Style, UnderlineStyle, Window, fill, point, px, quad,
+    relative, size, transparent_black,
 };
 use scratchpad_editor::ByteOffset;
 
@@ -621,14 +621,6 @@ fn columns_in(range: &Range<ByteOffset>, line: &Range<ByteOffset>) -> Option<Ran
     Some(start..end)
 }
 
-impl IntoElement for EditorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for EditorElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -713,7 +705,7 @@ impl Element for EditorElement {
             cx,
         );
         // Ctrl+click opens links (PLAN §47); the pointer shows which text is one.
-        let over_link = window.modifiers().secondary()
+        let over_link = window.modifiers().secondary(cx)
             && state.hitbox.is_hovered(window)
             && self.view.update(cx, |view, _| {
                 view.link_at(window.mouse_position(), window).is_some()
@@ -878,7 +870,7 @@ impl EditorElement {
             let hovered = hitbox.is_hovered(window);
             view.update(cx, |view, cx| {
                 view.hover(hovered.then_some(event.position), window, cx);
-                if event.modifiers.secondary() && hovered {
+                if event.modifiers.secondary(cx) && hovered {
                     // The pointer may have moved onto or off a link.
                     cx.notify();
                 }
@@ -902,7 +894,7 @@ impl EditorElement {
 
         let view = self.view.clone();
         let hitbox = state.hitbox.clone();
-        window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                 view.update(cx, |view, cx| view.scroll_wheel(event, window, cx));
                 cx.stop_propagation();

@@ -29,7 +29,7 @@ fn editor_has_focus(root: &Entity<AppWindow>, cx: &mut VisualTestContext) -> boo
 
 fn focus_editor(root: &Entity<AppWindow>, cx: &mut VisualTestContext) {
     let editor = common::editor(root, cx);
-    cx.update(|window, cx| window.focus(&editor.focus_handle(cx)));
+    cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
 }
 
 fn theme_mode(cx: &mut VisualTestContext) -> ThemeMode {

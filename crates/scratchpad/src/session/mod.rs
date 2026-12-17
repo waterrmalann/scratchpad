@@ -484,7 +484,7 @@ impl Session {
             editor.move_cursor_to_end(cx);
             editor.set_read_only(false, cx);
         });
-        window.focus(&self.editor.focus_handle(cx));
+        window.focus(&self.editor.focus_handle(cx), cx);
         if let Some(restore) = self.restore.take_if(|restore| !restore.into_note) {
             self.apply_restore(restore, cx);
         }
@@ -850,7 +850,7 @@ impl Session {
         let notes = self.notes.clone();
         self.refresh = Some(cx.spawn(async move |_, cx| {
             timer.await;
-            notes.update(cx, |notes, cx| notes.refresh(cx)).ok();
+            notes.update(cx, |notes, cx| notes.refresh(cx));
         }));
     }
 
@@ -1019,7 +1019,7 @@ impl Session {
             }
             _ => {}
         }
-        window.focus(&self.editor.focus_handle(cx));
+        window.focus(&self.editor.focus_handle(cx), cx);
         cx.notify();
     }
 

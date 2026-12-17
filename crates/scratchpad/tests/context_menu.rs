@@ -23,7 +23,7 @@ fn open<'a>(
     editor.update(cx, |editor, cx| editor.set_text(text, cx));
     cx.run_until_parked();
     // As after a click in the note.
-    cx.update(|window, cx| window.focus(&editor.focus_handle(cx)));
+    cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
     (root, cx)
 }
 

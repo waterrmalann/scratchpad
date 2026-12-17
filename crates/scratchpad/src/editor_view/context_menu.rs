@@ -8,7 +8,7 @@
 //! keys and a click anywhere else only closes it.
 
 use gpui::{
-    Action, AnyElement, AnyWindowHandle, Bounds, Context, Corner, EntityInputHandler, FocusHandle,
+    Action, Anchor, AnyElement, AnyWindowHandle, Bounds, Context, EntityInputHandler, FocusHandle,
     Pixels, Point, SharedString, Subscription, Window, anchored, canvas, deferred, div, point,
     prelude::*, px, relative,
 };
@@ -269,7 +269,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let focus = cx.focus_handle();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.context_menu = Some(ContextMenu {
             position,
             spelling,
@@ -302,9 +302,9 @@ impl EditorView {
         drop(menu);
         cx.defer(move |cx| {
             window
-                .update(cx, |_, window, _| {
+                .update(cx, |_, window, cx| {
                     if focus.is_focused(window) {
-                        window.focus(&note);
+                        window.focus(&note, cx);
                     }
                 })
                 .ok();
@@ -320,7 +320,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<ContextMenu> {
         let menu = self.context_menu.take()?;
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
         Some(menu)
     }
@@ -559,9 +559,9 @@ impl EditorView {
                             // Its own anchor, so that it moves up from the window's bottom edge
                             // as the menu does.
                             let (side, corner) = if submenu_left {
-                                (div().left(-SUBMENU_GAP), Corner::TopRight)
+                                (div().left(-SUBMENU_GAP), Anchor::TopRight)
                             } else {
-                                (div().left(relative(1.)).ml(SUBMENU_GAP), Corner::TopLeft)
+                                (div().left(relative(1.)).ml(SUBMENU_GAP), Anchor::TopLeft)
                             };
                             let submenu = self.render_formatting(&key, sub, &theme, window, cx);
                             row.child(

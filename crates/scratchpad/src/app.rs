@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui::{
-    App, Application, Bounds, DisplayId, Pixels, Size, TitlebarOptions, WindowBounds, WindowHandle,
+    App, Bounds, DisplayId, Pixels, Size, Task, TitlebarOptions, WindowBounds, WindowHandle,
     WindowOptions, point, prelude::*, px, size,
 };
 use scratchpad_core::{
@@ -54,9 +54,6 @@ pub fn run() {
     let started = Instant::now();
     logging::init();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Scratchpad");
-    // Shortens GPUI's platform initialisation, which takes most of the time to the first frame.
-    #[cfg(windows)]
-    crate::warm_up::load_fonts();
 
     // Only the tiny config file is read before the window opens (PLAN §39).
     let config_dir = config_dir_override();
@@ -85,7 +82,7 @@ pub fn run() {
     };
     tracing::info!(dir = %storage.notes.dir.display(), "notes folder");
 
-    Application::new().run(move |cx| {
+    gpui_platform::application().run(move |cx| {
         // GPUI's platform (Direct3D device, DirectWrite) is ready; none of our views exist yet.
         tracing::info!(elapsed = ?started.elapsed(), "platform initialised");
         init(cx);
@@ -94,28 +91,33 @@ pub fn run() {
         if let Some(file) = file {
             open_file_argument(file, &mut config, cx);
         }
-        let window = match open_main_window(storage, config, cx) {
-            Ok(window) => window,
-            Err(err) => {
-                tracing::error!("failed to open main window: {err:#}");
-                cx.quit();
-                return;
-            }
-        };
-        tracing::info!(elapsed = ?started.elapsed(), "main window created");
-        window
-            .update(cx, |root, window, cx| {
-                // Next-frame callbacks run at the top of the first frame request, which
-                // presents the scene drawn by `open_window`, so this is "first pixels".
-                window.on_next_frame(move |_, _| {
-                    tracing::info!(elapsed = ?started.elapsed(), "first frame shown");
-                });
-                root.on_first_note_shown(cx, move || {
-                    tracing::info!(elapsed = ?started.elapsed(), "first note shown");
-                });
-            })
-            .ok();
-        cx.activate(true);
+        // GPUI opens the window on the next turn of the event loop.
+        let opening = open_main_window(storage, config, cx);
+        cx.spawn(async move |cx| {
+            let window = match opening.await {
+                Ok(window) => window,
+                Err(err) => {
+                    tracing::error!("failed to open main window: {err:#}");
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
+            };
+            tracing::info!(elapsed = ?started.elapsed(), "main window created");
+            window
+                .update(cx, |root, window, cx| {
+                    // Next-frame callbacks run at the top of the first frame request, which
+                    // presents the scene drawn by `open_window`, so this is "first pixels".
+                    window.on_next_frame(move |_, _| {
+                        tracing::info!(elapsed = ?started.elapsed(), "first frame shown");
+                    });
+                    root.on_first_note_shown(cx, move || {
+                        tracing::info!(elapsed = ?started.elapsed(), "first note shown");
+                    });
+                })
+                .ok();
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }
 
@@ -173,12 +175,13 @@ fn notes_dir(env: Option<OsString>, config: &Config) -> PathBuf {
 
 /// Opens the main window on the notes in `storage`, restoring what `config` remembers: window
 /// bounds, theme, sidebar width and the last open note. The folder is listed in the background
-/// after the window has rendered.
+/// after the window has rendered. GPUI opens the window on the next turn of the event loop; the
+/// task resolves to it then.
 pub fn open_main_window(
     storage: Storage,
     config: Config,
     cx: &mut App,
-) -> gpui::Result<WindowHandle<AppWindow>> {
+) -> Task<gpui::Result<WindowHandle<AppWindow>>> {
     theme::set_mode(settings::theme_mode(config.theme), cx);
     let (display_id, window_bounds) = window_bounds(config.window, cx);
     settings::init(config, storage.config_path.clone(), cx);

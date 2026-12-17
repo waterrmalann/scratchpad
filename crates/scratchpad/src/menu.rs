@@ -271,19 +271,19 @@ fn key_name(key: &str) -> String {
 mod tests {
     use super::*;
 
-    fn text(keys: &str) -> String {
+    fn text(keys: &'static str) -> String {
         shortcut_text(&KeyBinding::new(keys, SelectNextItem, None))
     }
 
     #[test]
     fn keys_are_written_as_in_windows_menus() {
-        assert_eq!(text("secondary-shift-s"), "Ctrl+Shift+S");
-        assert_eq!(text("secondary-="), "Ctrl+Plus");
-        assert_eq!(text("secondary-+"), "Ctrl+Plus");
-        assert_eq!(text("secondary--"), "Ctrl+Minus");
-        assert_eq!(text("secondary-0"), "Ctrl+0");
-        assert_eq!(text("secondary-,"), "Ctrl+,");
-        assert_eq!(text("secondary-\\"), "Ctrl+\\");
+        assert_eq!(text(secondary!("shift-s")), "Ctrl+Shift+S");
+        assert_eq!(text(secondary!("=")), "Ctrl+Plus");
+        assert_eq!(text(secondary!("+")), "Ctrl+Plus");
+        assert_eq!(text(secondary!("-")), "Ctrl+Minus");
+        assert_eq!(text(secondary!("0")), "Ctrl+0");
+        assert_eq!(text(secondary!(",")), "Ctrl+,");
+        assert_eq!(text(secondary!("\\")), "Ctrl+\\");
         assert_eq!(text("ctrl-{"), "Ctrl+Shift+[");
         assert_eq!(text("ctrl-}"), "Ctrl+Shift+]");
         assert_eq!(text("delete"), "Del");

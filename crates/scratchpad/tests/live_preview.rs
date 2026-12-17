@@ -63,6 +63,11 @@ fn x_of(
     (bounds(editor, offset..offset + 1, cx).left() - left).into()
 }
 
+/// Ctrl on Windows and Linux, Cmd on macOS: the modifier that opens links.
+fn secondary_key(cx: &mut VisualTestContext) -> Modifiers {
+    cx.update(|_, cx| Modifiers::secondary_key(cx))
+}
+
 fn click(position: Point<Pixels>, modifiers: Modifiers, cx: &mut VisualTestContext) {
     cx.simulate_event(MouseDownEvent {
         position,
@@ -575,7 +580,7 @@ fn ctrl_click_opens_web_links_but_never_other_schemes(cx: &mut TestAppContext) {
     assert_eq!(cursor(&editor, cx), 2);
 
     cx.simulate_keystrokes("ctrl-end");
-    click(at_display(1.), Modifiers::secondary_key(), cx);
+    click(at_display(1.), secondary_key(cx), cx);
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
     assert_eq!(
         cursor(&editor, cx),
@@ -584,7 +589,7 @@ fn ctrl_click_opens_web_links_but_never_other_schemes(cx: &mut TestAppContext) {
     );
 
     for column in [5., 8.] {
-        click(at_display(column), Modifiers::secondary_key(), cx);
+        click(at_display(column), secondary_key(cx), cx);
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
     }
 }
@@ -643,7 +648,7 @@ fn open_note<'a>(cx: &'a mut TestAppContext, contents: &[u8]) -> (Note, &'a mut 
     let (root, cx) = common::open_main_window_in(dir.path(), cx);
     cx.simulate_resize(size(px(1100.), px(720.)));
     let editor = common::editor(&root, cx);
-    cx.update(|window, cx| window.focus(&editor.focus_handle(cx)));
+    cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
     cx.run_until_parked();
     let note = Note {
         _dir: dir,
@@ -812,9 +817,9 @@ fn images_look_and_open_like_links_and_load_nothing(cx: &mut TestAppContext) {
     assert_eq!(x_of(&editor, 36, 0, cx), 4. * ADVANCE);
     let line = bounds(&editor, 0..0, cx);
     let at_display = |column: f32| point(line.left() + px(column * ADVANCE + 4.), line.center().y);
-    click(at_display(6.), Modifiers::secondary_key(), cx);
+    click(at_display(6.), secondary_key(cx), cx);
     assert_eq!(cx.opened_url(), None, "only web and mail links open");
-    click(at_display(1.), Modifiers::secondary_key(), cx);
+    click(at_display(1.), secondary_key(cx), cx);
     assert_eq!(
         cx.opened_url().as_deref(),
         Some("https://example.com/p.png")
@@ -832,7 +837,7 @@ fn ctrl_click_opens_bare_addresses_at_their_resolved_destination(cx: &mut TestAp
 
     // Neither the text around them nor an address in code is a link, and a plain click edits.
     for column in [1., 20., 33.] {
-        click(at_column(column), Modifiers::secondary_key(), cx);
+        click(at_column(column), secondary_key(cx), cx);
         assert_eq!(cx.opened_url(), None, "column {column}");
     }
     click(at_column(5.), Modifiers::none(), cx);
@@ -840,10 +845,10 @@ fn ctrl_click_opens_bare_addresses_at_their_resolved_destination(cx: &mut TestAp
     assert_eq!(cursor(&editor, cx), 5);
 
     cx.simulate_keystrokes("ctrl-end");
-    click(at_column(5.), Modifiers::secondary_key(), cx);
+    click(at_column(5.), secondary_key(cx), cx);
     assert_eq!(cx.opened_url().as_deref(), Some("https://www.example.com"));
     assert_eq!(cursor(&editor, cx), end, "opening does not move the cursor");
-    click(at_column(25.), Modifiers::secondary_key(), cx);
+    click(at_column(25.), secondary_key(cx), cx);
     assert_eq!(cx.opened_url().as_deref(), Some("mailto:a@b.org"));
 }
 

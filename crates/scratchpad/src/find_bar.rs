@@ -49,7 +49,7 @@ const MAX_QUERY_FROM_SELECTION: usize = 1000;
 
 pub fn key_bindings() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new("secondary-f", FindInNote, None),
+        KeyBinding::new(secondary!("f"), FindInNote, None),
         KeyBinding::new("f3", FindNext, None),
         KeyBinding::new("shift-f3", FindPrevious, None),
         // Enter is the query field's own Confirm.
@@ -57,7 +57,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("alt-c", ToggleMatchCase, Some(CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some("Editor")),
         // Replace (ADR 0140). Enter in the replacement field is its Confirm, which replaces.
-        KeyBinding::new("secondary-h", ReplaceInNote, None),
+        KeyBinding::new(secondary!("h"), ReplaceInNote, None),
         // VS Code's key, and the access key of Notepad's Replace All button.
         KeyBinding::new("ctrl-alt-enter", ReplaceAll, Some(CONTEXT)),
         KeyBinding::new("alt-a", ReplaceAll, Some(CONTEXT)),
@@ -192,7 +192,7 @@ impl FindBar {
         } else {
             &self.query
         };
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |field, cx| field.select_all(cx));
         cx.notify();
     }
@@ -201,7 +201,7 @@ impl FindBar {
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         self.editor.update(cx, |editor, cx| editor.end_find(cx));
-        window.focus(&self.editor.focus_handle(cx));
+        window.focus(&self.editor.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -239,7 +239,7 @@ impl FindBar {
     fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.replacing = !self.replacing;
         if !self.replacing && self.replacement.focus_handle(cx).is_focused(window) {
-            window.focus(&self.query.focus_handle(cx));
+            window.focus(&self.query.focus_handle(cx), cx);
         }
         cx.notify();
     }
@@ -254,7 +254,7 @@ impl FindBar {
         } else {
             &self.query
         };
-        window.focus(&field.focus_handle(cx));
+        window.focus(&field.focus_handle(cx), cx);
         field.update(cx, |field, cx| field.select_all(cx));
     }
 
@@ -337,7 +337,7 @@ pub(crate) fn input_box(
         .bg(theme.background)
         .border_1()
         .border_color(if focused { theme.accent } else { theme.border })
-        .on_click(move |_: &ClickEvent, window, _| window.focus(&focus))
+        .on_click(move |_: &ClickEvent, window, cx| window.focus(&focus, cx))
         .children(icon.map(|icon| {
             div()
                 .flex_none()

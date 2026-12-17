@@ -8,8 +8,8 @@ mod common;
 
 use gpui::{
     Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext,
-    point, px, size,
+    Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
+    VisualTestContext, point, px, size,
 };
 use scratchpad::actions::view::ToggleWordWrap;
 use scratchpad::editor_view::EditorView;
@@ -69,11 +69,12 @@ fn pane(cx: &mut VisualTestContext) -> Bounds<Pixels> {
 
 fn wheel(delta: ScrollDelta, modifiers: Modifiers, cx: &mut VisualTestContext) {
     let position = pane(cx).center();
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta,
         modifiers,
         touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
     });
 }
 

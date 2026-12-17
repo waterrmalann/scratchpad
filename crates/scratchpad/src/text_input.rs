@@ -11,8 +11,8 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div,
-    fill, point, prelude::*, px, relative, size,
+    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -63,7 +63,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("shift-right", SelectRight, context),
         KeyBinding::new("ctrl-shift-left", SelectWordLeft, context),
         KeyBinding::new("ctrl-shift-right", SelectWordRight, context),
-        KeyBinding::new("secondary-a", SelectAll, context),
+        KeyBinding::new(secondary!("a"), SelectAll, context),
         KeyBinding::new("home", Home, context),
         KeyBinding::new("end", End, context),
         // A single line has nowhere to go up or down, so the caret goes to its ends (as on
@@ -72,11 +72,11 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", End, context),
         KeyBinding::new("shift-home", SelectToHome, context),
         KeyBinding::new("shift-end", SelectToEnd, context),
-        KeyBinding::new("secondary-v", Paste, context),
+        KeyBinding::new(secondary!("v"), Paste, context),
         KeyBinding::new("shift-insert", Paste, context),
-        KeyBinding::new("secondary-c", Copy, context),
+        KeyBinding::new(secondary!("c"), Copy, context),
         KeyBinding::new("ctrl-insert", Copy, context),
-        KeyBinding::new("secondary-x", Cut, context),
+        KeyBinding::new(secondary!("x"), Cut, context),
         KeyBinding::new("shift-delete", Cut, context),
         KeyBinding::new("enter", Confirm, context),
         KeyBinding::new("escape", Cancel, context),
@@ -338,7 +338,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.selecting = true;
         let offset = self.offset_for_position(event.position);
         if event.modifiers.shift {
@@ -569,14 +569,6 @@ struct PrepaintState {
     caret: Option<PaintQuad>,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -717,7 +709,15 @@ impl Element for TextElement {
             }
             let origin = point(bounds.left() - prepaint.scroll_x, bounds.top());
             // Painting only fails when the glyph atlas is exhausted; skip the frame then.
-            line.paint(origin, window.line_height(), window, cx).ok();
+            line.paint(
+                origin,
+                window.line_height(),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
             if focus_handle.is_focused(window)
                 && let Some(caret) = prepaint.caret.take()
             {

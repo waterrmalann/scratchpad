@@ -53,21 +53,21 @@ actions!(
 
 pub fn key_bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
-        KeyBinding::new("secondary-q", Quit, None),
-        KeyBinding::new("secondary-w", CloseWindow, None),
-        KeyBinding::new("secondary-n", NewNote, None),
-        KeyBinding::new("secondary-s", SaveNote, None),
-        KeyBinding::new("secondary-p", SearchNotes, None),
-        KeyBinding::new("secondary-shift-f", SearchNotes, None),
+        KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(secondary!("w"), CloseWindow, None),
+        KeyBinding::new(secondary!("n"), NewNote, None),
+        KeyBinding::new(secondary!("s"), SaveNote, None),
+        KeyBinding::new(secondary!("p"), SearchNotes, None),
+        KeyBinding::new(secondary!("shift-f"), SearchNotes, None),
         KeyBinding::new("up", SelectPreviousNote, Some("NoteList")),
         KeyBinding::new("down", SelectNextNote, Some("NoteList")),
         KeyBinding::new("enter", FocusOpenNote, Some("NoteList")),
         KeyBinding::new("f2", RenameNote, Some("NoteList")),
         KeyBinding::new("delete", DeleteNote, Some("NoteList")),
-        KeyBinding::new("secondary-,", OpenSettings, None),
+        KeyBinding::new(secondary!(","), OpenSettings, None),
     ];
     // Window layout (ADR 0135).
-    bindings.push(KeyBinding::new("secondary-\\", ToggleSidebar, None));
+    bindings.push(KeyBinding::new(secondary!("\\"), ToggleSidebar, None));
     bindings.extend(file_key_bindings());
     // Components that own their actions, scoped to their key context.
     bindings.extend(text_input::key_bindings());
@@ -100,8 +100,8 @@ actions!(
 
 fn file_key_bindings() -> [KeyBinding; 2] {
     [
-        KeyBinding::new("secondary-o", OpenFile, None),
-        KeyBinding::new("secondary-shift-s", SaveAs, None),
+        KeyBinding::new(secondary!("o"), OpenFile, None),
+        KeyBinding::new(secondary!("shift-s"), SaveAs, None),
     ]
 }
 
@@ -196,10 +196,10 @@ pub mod view {
         // Windows reports Ctrl+Shift+= and Ctrl+numpad-plus as `ctrl-+`, and Ctrl+numpad-minus
         // as `ctrl--`. Word wrap has no key, as in Notepad.
         vec![
-            KeyBinding::new("secondary-=", ZoomIn, None),
-            KeyBinding::new("secondary-+", ZoomIn, None),
-            KeyBinding::new("secondary--", ZoomOut, None),
-            KeyBinding::new("secondary-0", ResetZoom, None),
+            KeyBinding::new(secondary!("="), ZoomIn, None),
+            KeyBinding::new(secondary!("+"), ZoomIn, None),
+            KeyBinding::new(secondary!("-"), ZoomOut, None),
+            KeyBinding::new(secondary!("0"), ResetZoom, None),
         ]
     }
 }
@@ -309,7 +309,7 @@ pub mod editor {
             KeyBinding::new("ctrl-shift-end", SelectToDocumentEnd, context),
             KeyBinding::new("shift-pageup", SelectPageUp, context),
             KeyBinding::new("shift-pagedown", SelectPageDown, context),
-            KeyBinding::new("secondary-a", SelectAll, context),
+            KeyBinding::new(secondary!("a"), SelectAll, context),
             KeyBinding::new("backspace", Backspace, context),
             KeyBinding::new("shift-backspace", Backspace, context),
             KeyBinding::new("delete", Delete, context),
@@ -319,24 +319,24 @@ pub mod editor {
             KeyBinding::new("shift-enter", PlainNewline, context),
             KeyBinding::new("tab", Tab, context),
             KeyBinding::new("shift-tab", Outdent, context),
-            KeyBinding::new("secondary-shift-d", DuplicateLines, context),
+            KeyBinding::new(secondary!("shift-d"), DuplicateLines, context),
             KeyBinding::new("alt-up", MoveLinesUp, context),
             KeyBinding::new("alt-down", MoveLinesDown, context),
-            KeyBinding::new("secondary-z", Undo, context),
-            KeyBinding::new("secondary-shift-z", Redo, context),
-            KeyBinding::new("secondary-y", Redo, context),
-            KeyBinding::new("secondary-c", Copy, context),
+            KeyBinding::new(secondary!("z"), Undo, context),
+            KeyBinding::new(secondary!("shift-z"), Redo, context),
+            KeyBinding::new(secondary!("y"), Redo, context),
+            KeyBinding::new(secondary!("c"), Copy, context),
             KeyBinding::new("ctrl-insert", Copy, context),
-            KeyBinding::new("secondary-x", Cut, context),
+            KeyBinding::new(secondary!("x"), Cut, context),
             KeyBinding::new("shift-delete", Cut, context),
-            KeyBinding::new("secondary-v", Paste, context),
+            KeyBinding::new(secondary!("v"), Paste, context),
             KeyBinding::new("shift-insert", Paste, context),
-            KeyBinding::new("secondary-b", ToggleBold, context),
-            KeyBinding::new("secondary-i", ToggleItalic, context),
-            KeyBinding::new("secondary-shift-x", ToggleStrikethrough, context),
-            KeyBinding::new("secondary-e", ToggleInlineCode, context),
-            KeyBinding::new("secondary-k", InsertLink, context),
-            KeyBinding::new("secondary-/", ToggleSourceMode, context),
+            KeyBinding::new(secondary!("b"), ToggleBold, context),
+            KeyBinding::new(secondary!("i"), ToggleItalic, context),
+            KeyBinding::new(secondary!("shift-x"), ToggleStrikethrough, context),
+            KeyBinding::new(secondary!("e"), ToggleInlineCode, context),
+            KeyBinding::new(secondary!("k"), InsertLink, context),
+            KeyBinding::new(secondary!("/"), ToggleSourceMode, context),
             KeyBinding::new("shift-f10", OpenContextMenu, context),
             KeyBinding::new("menu", OpenContextMenu, context),
             // Ctrl+Shift+[ and ], as in VS Code. Windows reports the shifted keys, `{` and `}`.

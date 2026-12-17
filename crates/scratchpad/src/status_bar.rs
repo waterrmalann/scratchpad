@@ -309,7 +309,7 @@ impl Render for StatusBar {
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
                         // The click is no reason to stop typing in the note.
-                        window.focus(&this.editor.focus_handle(cx));
+                        window.focus(&this.editor.focus_handle(cx), cx);
                         this.next_count(cx);
                     }))
                     .child(status.characters.clone()),

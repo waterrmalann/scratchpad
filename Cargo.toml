@@ -22,8 +22,10 @@ emojis = { version = "=0.9.1", default-features = false }
 # Already in the tree through GPUI. Blocking sends and receives on the spell-check thread,
 # awaited ones in the UI (ADR 0170).
 flume = { version = "0.11", default-features = false, features = ["async"] }
-# Features are chosen per platform in crates/scratchpad (ADR 0110).
-gpui = { version = "0.2.2", default-features = false }
+# Features are chosen per platform in crates/scratchpad (ADR 0110). `gpui_platform` picks the
+# backend for the OS; its only default feature is for the web backend.
+gpui = { version = "0.3.0", default-features = false }
+gpui_platform = { version = "0.3.0", default-features = false }
 notify = "8"
 proptest = "1"
 pulldown-cmark = { version = "0.13.4", default-features = false }

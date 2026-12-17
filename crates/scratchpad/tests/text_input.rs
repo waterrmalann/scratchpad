@@ -19,7 +19,7 @@ fn open_input(
     let events = Rc::new(RefCell::new(Vec::new()));
     let log = events.clone();
     cx.update(|window, cx| {
-        window.focus(&input.focus_handle(cx));
+        window.focus(&input.focus_handle(cx), cx);
         cx.subscribe(&input, move |_, event: &TextInputEvent, _| {
             log.borrow_mut().push(*event)
         })

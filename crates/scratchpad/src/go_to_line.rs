@@ -21,7 +21,7 @@ actions!(
 );
 
 pub fn key_bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("secondary-g", GoToLine, None)]
+    vec![KeyBinding::new(secondary!("g"), GoToLine, None)]
 }
 
 /// Emitted when the box is done (gone to the line, cancelled, or left) and should go away.
@@ -51,7 +51,7 @@ impl GoToLineBox {
             input
         });
         let focus = input.focus_handle(cx);
-        window.focus(&focus);
+        window.focus(&focus, cx);
         let subscriptions = vec![
             cx.subscribe_in(&input, window, Self::on_input_event),
             // E.g. a click in the note or Ctrl+F. Another window becoming active leaves it open.
@@ -85,7 +85,7 @@ impl GoToLineBox {
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.editor.focus_handle(cx));
+        window.focus(&self.editor.focus_handle(cx), cx);
         cx.emit(Dismissed);
     }
 

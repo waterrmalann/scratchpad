@@ -72,7 +72,8 @@ fn click_first_line(
 }
 
 fn ctrl_click(root: &Entity<AppWindow>, column: f32, cx: &mut VisualTestContext) {
-    click_first_line(root, column, Modifiers::secondary_key(), cx);
+    let ctrl = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    click_first_line(root, column, ctrl, cx);
 }
 
 fn selection(root: &Entity<AppWindow>, cx: &mut VisualTestContext) -> Selection {

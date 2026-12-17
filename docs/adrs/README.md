@@ -52,7 +52,7 @@ with every new ADR.
 | [0092](0092-file-associations-deferred.md) | File associations are deferred until the app opens file arguments | Accepted; amended by 0145, 0095 |
 | [0095](0095-open-with-for-markdown-and-text-files.md) | The installer offers Scratchpad in "Open with" for .md, .markdown and .txt | Accepted; amends 0092 |
 | [0100](0100-find-in-the-open-note.md) | Find in the open note | Accepted |
-| [0110](0110-startup-time-is-gpui-platform-init.md) | Startup time is GPUI's platform initialisation; load fonts alongside it | Accepted |
+| [0110](0110-startup-time-is-gpui-platform-init.md) | Startup time is GPUI's platform initialisation; load fonts alongside it | Accepted; amended by 0195 |
 | [0111](0111-saves-and-recovery-snapshots-share-the-rope.md) | Saves and recovery snapshots share the rope instead of copying the text | Accepted |
 | [0112](0112-undo-history-budget.md) | A size budget for the undo history | Accepted |
 | [0113](0113-where-idle-memory-goes.md) | Where idle memory goes, and what we keep after use | Accepted |
@@ -86,3 +86,4 @@ with every new ADR.
 | [0192](0192-recently-opened-files-in-the-sidebar.md) | Recently opened files stay in the sidebar | Accepted; amends 0145 |
 | [0193](0193-files-too-large-to-edit-open-read-only.md) | Files too large to edit open read-only, read in pieces | Accepted; amends 0007, 0012 and 0145 |
 | [0194](0194-collapsible-headings.md) | Sections fold under their headings | Accepted; amends 0030, 0041 and 0150 |
+| [0195](0195-gpui-0-3-and-no-font-warm-up.md) | GPUI 0.3: one Direct3D device, and no font warm-up | Accepted; amends 0110 |

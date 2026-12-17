@@ -1,6 +1,6 @@
 # 0110. Startup time is GPUI's platform initialisation; load fonts alongside it
 Date: 2026-10-09
-Status: Accepted
+Status: Accepted; amended by 0195 (GPUI 0.3 makes one device and skips the font update check; the warm-up is gone)
 
 ## Context
 PLAN §37 asks for < 250 ms cold / < 100 ms warm to the first frame; we measured ~540 ms warm.
