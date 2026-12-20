@@ -44,12 +44,15 @@ custom-painted element, so GPUI cannot know its text unless we give it.
 - **Focus follows the keyboard highlight.** Where focus stays on a container while the arrow keys
   move a highlight (menus, the note list, the theme picker), the highlighted item is the
   container's active descendant, which is what UI Automation reports as focused.
-- **The note is a multiline text field** (MultilineTextInput "Note", read-only for read-only
-  notes) whose text runs are its lines, with character lengths, word starts and, for lines on
-  screen, character positions and widths taken from the editor's own layout. The selection is
-  set from the caret; a screen reader can move the caret or select (SetTextSelection) and the
-  view scrolls to it. Because GPUI's node ids are private to it, the runs are added as synthetic
-  children of the editor's wrapping `div`, from text gathered in the editor element's prepaint.
+- **The note is a multiline text field** (MultilineTextInput "Note", read-only for read-only notes)
+  whose text runs are its lines, with character lengths, word starts (where Ctrl+Right stops, ADR
+  0199) and, for lines on screen, character positions and widths taken from the editor's own layout.
+  The selection is set from the caret; a screen reader can move the caret or select
+  (SetTextSelection) and the view scrolls to it. Local images drawn in the note (ADR 0198) are Image
+  nodes beside the runs, named by their alt text, or by their file name when it is empty; the text
+  keeps their `![alt](source)`. Because GPUI's node ids are private to it, the runs are added as
+  synthetic children of the editor's wrapping `div`, from text gathered in the editor element's
+  prepaint.
 - **Only the lines around the view are exposed**, not the whole note: the rows on screen (a long
   unwrapped line clipped to 8 KB around the caret), up to 40 lines or 16 KB on each side without
   positions, and the caret's line if it is elsewhere. AccessKit gets the whole tree again every
@@ -71,12 +74,14 @@ custom-painted element, so GPUI cannot know its text unless we give it.
 
 ## Consequences
 - Measured with a 10 MB note (169,000 lines), typing at line 80,000, test build at opt-level 2
-  (release is faster), 200 keystrokes each, frame included: 0.87 ms per keystroke without a
-  screen reader, 2.4 ms with one. Gathering the note's text runs takes 0.50 ms p50 (0.59 ms p90),
-  adding them to the tree 0.03 ms; the rest is GPUI building and AccessKit diffing the whole
-  window's tree. Exposed: 112 runs, 7 KB. Within the 16 ms input-to-render budget, and nothing
-  changes without a screen reader. `cargo test -p scratchpad --test accessibility -- --ignored
-  --nocapture` prints these.
+  (release is faster), 200 keystrokes each, frame included, five runs: 0.9-1.1 ms per keystroke
+  without a screen reader, 2.2-2.8 ms with one. Gathering the note's text runs takes 0.50 ms p50
+  (0.56-0.59 ms p90), adding them to the tree 0.03 ms; the rest is GPUI building and AccessKit
+  diffing the whole window's tree. Exposed: 112 runs, 7 KB. Within the 16 ms input-to-render
+  budget, and nothing changes without a screen reader. `cargo test -p scratchpad --test
+  accessibility -- --ignored --nocapture` prints these.
+- The release executable grows by 86.5 KB (12,308,480 → 12,397,056 bytes); AccessKit and its
+  Windows adapter were already linked (ADR 0195).
 - End-to-end tests read the tree through GPUI's test context (`common::a11y_tree`: roles, names,
   values, states, focus) and can find things by role and name, the way a user does; the whole
   suite also runs with a screen reader connected in every window

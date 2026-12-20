@@ -609,6 +609,8 @@ pub(crate) struct PlacedImage {
     pub bounds: Bounds<Pixels>,
     pub image: Arc<RenderImage>,
     pub path: Arc<Path>,
+    /// Buffer columns of its `![alt](source)`, for screen readers (ADR 0196).
+    pub columns: Range<usize>,
 }
 
 /// The size an image of `natural` size is drawn at, `zoom` times the normal text size, in at most
@@ -653,6 +655,7 @@ pub(crate) fn place(
             bounds: Bounds::new(point(left, y), shown),
             image: image.picture.image.clone(),
             path: image.path.clone(),
+            columns: image.columns.clone(),
         });
         y += shown.height + gap;
     }

@@ -1010,6 +1010,14 @@ impl LineLayout {
         self.images.iter().map(|image| (image.bounds, &*image.path))
     }
 
+    /// The images drawn, relative to the line's top-left corner, with the buffer columns of their
+    /// `![alt](source)` (ADR 0196).
+    pub fn image_spans(&self) -> impl Iterator<Item = (Bounds<Pixels>, Range<usize>)> + '_ {
+        self.images
+            .iter()
+            .map(|image| (image.bounds, image.columns.clone()))
+    }
+
     /// The file of the image drawn at `position`, relative to the line's top-left corner.
     pub fn image_at(&self, position: Point<Pixels>) -> Option<Arc<std::path::Path>> {
         self.images

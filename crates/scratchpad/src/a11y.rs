@@ -100,6 +100,8 @@ pub struct TextRuns {
     selection: Option<(usize, usize)>,
     /// The runs' node ids, known once they are in the tree ([`TextRuns::build`]).
     ids: Vec<NodeId>,
+    /// Pictures shown among the lines, with their key ([`TextRuns::push_image`]).
+    images: Vec<((usize, usize), Node)>,
 }
 
 /// Shared between a text element, which fills it as it lays out, and the closures GPUI calls to
@@ -110,6 +112,7 @@ impl TextRuns {
     pub fn clear(&mut self) {
         self.runs.clear();
         self.ids.clear();
+        self.images.clear();
         self.selection = None;
     }
 
@@ -186,6 +189,26 @@ impl TextRuns {
         }
     }
 
+    /// Adds a picture drawn at `bounds` (window coordinates, logical pixels) and named `label`, as
+    /// an image beside the text runs. `key` (line, index) tells it from the others.
+    pub fn push_image(
+        &mut self,
+        key: (usize, usize),
+        label: &str,
+        bounds: gpui::Bounds<Pixels>,
+        scale: f32,
+    ) {
+        let mut node = Node::new(Role::Image);
+        node.set_label(label);
+        node.set_bounds(accesskit::Rect {
+            x0: (bounds.left().as_f32() * scale) as f64,
+            y0: (bounds.top().as_f32() * scale) as f64,
+            x1: (bounds.right().as_f32() * scale) as f64,
+            y1: (bounds.bottom().as_f32() * scale) as f64,
+        });
+        self.images.push((key, node));
+    }
+
     /// Adds the runs as children of the node being built and sets its text selection.
     pub fn build(&mut self, builder: &mut A11ySubtreeBuilder) {
         self.ids = self
@@ -206,6 +229,11 @@ impl TextRuns {
                 node.set_next_on_line(self.ids[ix + 1]);
             }
             builder.push_child(self.ids[ix], node);
+        }
+        for (key, node) in &self.images {
+            // Apart from the runs' keys, whose last part counts a line's runs.
+            let id = builder.synthetic_node_id(("image", key.0, key.1));
+            builder.push_child(id, node.clone());
         }
         if let Some((anchor, head)) = self.selection
             && let (Some(anchor), Some(focus)) = (self.position_of(anchor), self.position_of(head))

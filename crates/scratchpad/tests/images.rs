@@ -524,3 +524,26 @@ fn images_line_up_with_the_text_of_quotes_and_list_items(cx: &mut TestAppContext
     assert_eq!(left(3), caret(&editor, item, cx).left());
     assert!(images[3].0.top() >= caret(&editor, item, cx).bottom());
 }
+
+/// Screen readers find each picture shown, named by its alt text or else its file (ADR 0196).
+#[gpui::test]
+fn screen_readers_read_an_image_by_its_alt_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_png(dir.path(), "pic.png", 200, 100);
+    write_png(dir.path(), "chart.png", 40, 20);
+    let text = "first\n![A red barn](pic.png)\n![](chart.png)\nlast";
+    let (editor, cx) = open_editor(cx, dir.path(), text);
+    common::connect_screen_reader(cx);
+    settle(cx);
+    assert_eq!(painted(&editor, cx).len(), 2);
+    let tree = common::a11y_tree(cx);
+    let note = tree.find("MultilineTextInput", "Note");
+    let images: Vec<_> = note
+        .descendants("Image")
+        .iter()
+        .map(|image| image.label().unwrap())
+        .collect();
+    assert_eq!(images, ["A red barn", "chart.png"]);
+    // The text is still the note's, sources and all.
+    assert_eq!(note.text(), text);
+}

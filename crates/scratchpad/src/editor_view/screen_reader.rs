@@ -110,6 +110,17 @@ impl EditorView {
                 }
                 row_start = row_end;
             }
+            // Pictures the line shows (ADR 0198), named by their alt text.
+            for (ix, (image, columns)) in layout.image_spans().enumerate() {
+                let image = image + gpui::point(left, y);
+                if image.bottom() > near_top && image.top() < near_bottom {
+                    let source = buffer.text_for_range(
+                        ByteOffset(line_start + columns.start)
+                            ..ByteOffset(line_start + columns.end),
+                    );
+                    text.push_image((line, ix), &image_label(&source), image, scale);
+                }
+            }
             y += layout.height();
             line = lines.next_line(line);
         }
@@ -218,6 +229,44 @@ fn clip_around(
     (snap(from).max(start), snap(to).max(start))
 }
 
+/// What a screen reader calls the picture of `![alt](source)`: its alt text, or else the name of
+/// its file.
+fn image_label(markdown: &str) -> String {
+    let inner = markdown.strip_prefix("![").unwrap_or(markdown);
+    // The alt text ends at the `]` that closes the `![`; it may hold brackets of its own.
+    let mut depth = 0usize;
+    let end = inner.char_indices().find_map(|(ix, c)| match c {
+        '[' => {
+            depth += 1;
+            None
+        }
+        ']' if depth == 0 => Some(ix),
+        ']' => {
+            depth -= 1;
+            None
+        }
+        _ => None,
+    });
+    let Some(end) = end else {
+        return markdown.to_owned();
+    };
+    let alt = inner[..end].trim();
+    if !alt.is_empty() {
+        return alt.to_owned();
+    }
+    let destination = inner[end + 1..].trim_start_matches('(').trim_start();
+    // `<path with spaces>`, or a path up to the title.
+    let source = match destination.strip_prefix('<') {
+        Some(rest) => rest.split('>').next(),
+        None => destination.split([' ', ')']).next(),
+    }
+    .unwrap_or_default();
+    match source.rsplit(['/', '\\']).next() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => "Image".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +297,18 @@ mod tests {
         // Nowhere to go.
         assert_eq!(margin(Some(5), |_| None, |_| 10), [5]);
         assert!(margin(None, step, |_| 10).is_empty());
+    }
+
+    #[test]
+    fn an_image_is_named_by_its_alt_text_or_its_file() {
+        assert_eq!(image_label("![A cat](cat.png)"), "A cat");
+        assert_eq!(image_label("![The [best] cat](cat.png)"), "The [best] cat");
+        assert_eq!(image_label("![](pictures/cat.png)"), "cat.png");
+        assert_eq!(
+            image_label("![ ](<my pictures\\cat 2.png> \"Title\")"),
+            "cat 2.png"
+        );
+        assert_eq!(image_label("![](file:///C:/a/b.png)"), "b.png");
+        assert_eq!(image_label("![]()"), "Image");
     }
 }
