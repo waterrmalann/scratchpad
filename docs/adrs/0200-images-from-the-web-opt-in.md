@@ -58,7 +58,9 @@ users want for notes full of large screenshots. The app has no HTTP client and a
   follows `data:` SVGs. An SVG from the web is drawn only if it parses (`roxmltree`, already in the
   tree through `usvg`) with an `svg` root and every `href` (any namespace) points into the document
   (`#id`) or is a PNG, JPEG, GIF or WebP `data:` URL; anything else, and gzip-compressed SVG, stays
-  a link. So an image from the web never makes the app read a local file or fetch anything more.
+  a link. A link's own `href` (`<a>`) is exempt: it is a destination the renderer never loads, and
+  logos often carry one (httpbin's SVG links to w3.org); what is drawn inside the link is still
+  checked. So an image from the web never makes the app read a local file or fetch anything more.
 - **Laziness.** An image is asked for only when its line is laid out (the visible lines and four on
   each side, ADR 0198), so a long document fetches only what is scrolled near. At most 4 downloads
   run at a time, off the UI thread, the waiting image nearest the viewport first. A waiting image
@@ -117,6 +119,14 @@ users want for notes full of large screenshots. The app has no HTTP client and a
 - Not verified by the tests: a real server over the internet, TLS, a proxy (automatic or
   configured), redirects and slow or huge responses; WinHTTP handles these, and the code paths
   around them (size cap, timeouts, cancellation) are exercised only by reading.
+- Tried by hand on 2026-12-21 against real servers (release build, no proxy configured): PNG, JPEG,
+  WebP and SVG over HTTPS (httpbin.org, rust-lang.org, GitHub's CDN, a 220 KB Wikimedia PNG) were
+  shown; a `301` to another host and a plain `http:` URL redirected to `https:` were followed; a
+  redirect from `https:` to `http:`, a `404`, an HTML page, a JSON body sent after 5 s (the window
+  scrolled meanwhile) and expired, self-signed and wrong-host certificates (badssl.com) stayed
+  links. With a copy's last check aged past the hour, reopening revalidated it: the check time
+  moved and the stored bytes were not rewritten. Still untried: a proxy, the 20 MB cap and the
+  timeouts.
 - The first image a session fetches may wait for WinHTTP's automatic proxy discovery.
 - A copy is used for an hour without asking the server, so an image changed on the server within
   that hour shows the old one until Reload images.

@@ -350,7 +350,9 @@ pub(crate) fn decode_web(bytes: &[u8], svg: &SvgRenderer, scale: f32) -> Option<
 /// Whether `bytes` are an SVG document that refers to nothing outside itself: every `href` (any
 /// namespace, so `xlink:href` too) points into the document (`#id`) or is a bitmap in a `data:`
 /// URL. The SVG renderer reads an `<image>`'s file from the disk, and an SVG from the web must not
-/// make it read anything (ADR 0200). Compressed SVG (`.svgz`) is not accepted.
+/// make it read anything (ADR 0200). A link's `href` (`<a>`) is a destination, never loaded by the
+/// renderer, so it may point anywhere: logos often link to their owner's site. Compressed SVG
+/// (`.svgz`) is not accepted.
 pub(crate) fn is_self_contained_svg(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
@@ -364,8 +366,10 @@ pub(crate) fn is_self_contained_svg(bytes: &[u8]) -> bool {
     };
     document.root_element().tag_name().name() == "svg"
         && document.descendants().all(|node| {
-            node.attributes()
-                .all(|attribute| attribute.name() != "href" || is_internal_href(attribute.value()))
+            node.tag_name().name() == "a"
+                || node.attributes().all(|attribute| {
+                    attribute.name() != "href" || is_internal_href(attribute.value())
+                })
         })
 }
 
@@ -1204,6 +1208,9 @@ mod tests {
             "<defs><rect id=\"r\" width=\"5\" height=\"5\"/></defs><use href=\"#r\"/>",
             "<image href=\"data:image/png;base64,iVBORw0KGgo=\"/>",
             "<image xlink:href=\" DATA:image/JPEG;base64,/9j/\"/>",
+            // A link is not loaded, so it may point anywhere (httpbin's SVG logo links to w3.org).
+            "<a xlink:href=\"http://www.w3.org/Graphics/SVG/\"><rect width=\"10\" height=\"10\"/></a>",
+            "<a href=\"https://example.com/\"><use href=\"#r\"/></a>",
         ] {
             assert!(is_self_contained_svg(svg(body).as_bytes()), "{body}");
         }
@@ -1215,6 +1222,8 @@ mod tests {
             "<image href=\"data:image/svg+xml;base64,PHN2Zy8+\"/>",
             "<image href=\"data:text/plain,a\"/>",
             "<use href=\"other.svg#r\"/>",
+            // Inside a link, what is drawn is still checked.
+            "<a href=\"https://example.com/\"><image href=\"secret.png\"/></a>",
         ] {
             assert!(!is_self_contained_svg(svg(body).as_bytes()), "{body}");
         }
