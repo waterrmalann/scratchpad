@@ -8,7 +8,9 @@
 use std::time::{Duration, Instant};
 
 use scratchpad_editor::markdown::MarkdownState;
-use scratchpad_editor::search::{CaseSensitivity, adjust_matches, find_all};
+use scratchpad_editor::search::{
+    CaseSensitivity, Limits, Pattern, Query, SearchOptions, adjust_matches, find_all,
+};
 use scratchpad_editor::{ByteOffset, Editor, Selection};
 
 const MB: usize = 1024 * 1024;
@@ -215,6 +217,77 @@ fn replace_all_in_a_10mb_note() {
             &format!("replacing {replaced} matches of {query:?}"),
             time,
             Duration::from_secs(2),
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing limits are for release builds")]
+fn regex_search_in_a_10mb_note() {
+    // The find bar searches a note over 256 KB on the background executor, after a pause in typing
+    // (ADR 0197). Line-by-line patterns search windows of many lines at once; `[^z]+` crosses every
+    // line break, the worst case for that, and `.` stops at the bar's match limit.
+    let text = markdown(10 * MB);
+    let literal = median(3, || {
+        find_all(&text, "prose", CaseSensitivity::Insensitive);
+    });
+    assert_under(
+        "finding the text \"prose\"",
+        literal,
+        Duration::from_secs(1),
+    );
+    let bar = Limits {
+        max_matches: 1_000_000,
+        time: None,
+    };
+    for pattern in [
+        "prose",
+        "\\bpro\\w+",
+        "^#+ .*$",
+        "\\w+@\\w+",
+        "[^z]+",
+        ".",
+        "\\}\\n```",
+        "\\n\\n-",
+        "\\w{50}",
+        "(?:\\w+\\s+){1,20}café",
+    ] {
+        let compiled = median(5, || {
+            Pattern::new(pattern, CaseSensitivity::Insensitive).unwrap();
+        });
+        let pattern_ = Pattern::new(pattern, CaseSensitivity::Insensitive).unwrap();
+        let mut found = 0;
+        let time = median(3, || {
+            found = pattern_.find_all_within(&text, bar).matches.len()
+        });
+        assert_under(
+            &format!("compiling {pattern:?} ({compiled:?}), finding its {found} matches"),
+            time,
+            Duration::from_secs(2),
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing limits are for release builds")]
+fn regex_replace_all_in_a_10mb_note() {
+    let text = markdown(10 * MB);
+    let options = SearchOptions {
+        case: CaseSensitivity::Insensitive,
+        regex: true,
+    };
+    for (pattern, replacement) in [("(\\w+) (\\w+)", "$2 $1"), ("^", "> "), ("e", "E")] {
+        let query = Query::new(pattern, options).unwrap();
+        let mut replaced = 0;
+        let time = median(3, || {
+            let mut editor = Editor::from_text(&text);
+            replaced = editor.replace_all_matching(&query, replacement);
+            assert!(editor.undo());
+        });
+        assert_under(
+            &format!("replacing {replaced} matches of {pattern:?}"),
+            time,
+            Duration::from_secs(3),
         );
     }
 }

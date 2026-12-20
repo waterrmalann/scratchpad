@@ -664,6 +664,29 @@ fn a_file_too_large_to_edit_opens_read_only_as_plain_text(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_file_too_large_to_edit_is_searched_with_a_pattern_but_not_replaced(cx: &mut TestAppContext) {
+    // ADR 0197: CRLF line breaks in the pattern match the file's.
+    let folders = Folders::new();
+    let contents = b"# Big\r\nsecond line\r\n";
+    let big = folders.file("big.md", contents);
+    let (root, cx) = folders.open_with_small_limits(cx);
+    open_file(&big, cx);
+    assert!(is_read_only(&root, cx));
+    let bar = root.read_with(cx, |root, cx| {
+        root.editor_pane().read(cx).find_bar().clone()
+    });
+
+    cx.simulate_keystrokes("ctrl-f alt-r");
+    cx.simulate_input("(\\w+)\\r\\n(\\w+)");
+    wait(scratchpad::editor_view::SEARCH_DEBOUNCE, cx);
+    assert_eq!(bar.read_with(cx, |bar, cx| bar.status(cx)), "1 of 1");
+    cx.simulate_keystrokes("ctrl-h");
+    cx.simulate_input("$2 $1");
+    cx.simulate_keystrokes("enter alt-a");
+    assert_eq!(editor_text(&root, cx).as_bytes(), contents);
+}
+
+#[gpui::test]
 fn only_the_start_of_a_very_large_file_is_read_up_to_a_line_break(cx: &mut TestAppContext) {
     let folders = Folders::new();
     let contents = b"one\ntwo\nthree\nfour\nfives\nsix\n";

@@ -4929,6 +4929,7 @@ dependencies = [
  "emojis",
  "proptest",
  "pulldown-cmark",
+ "regex-automata",
  "ropey",
  "unicode-segmentation",
 ]

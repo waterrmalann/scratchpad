@@ -83,6 +83,7 @@ of text (ADR 0112), saves and recovery snapshots share the rope (ADR 0111).
 | Save or recovery snapshot of 10 MB, UI thread | 22 ns + ~3 µs on the next keystroke (was 17.4 ms) |
 | The same, serialized by the writer (background) | 9.2 ms |
 | Find bar: keep ~1M matches in step, edit at start / end | 0.68 ms / 0.7 µs (was 0.86 / 0.63 ms) |
+| Find a regular expression in 10 MB (background): most patterns / `[^z]+` / `.` to 1M matches | 3-10 ms / ~170 ms / ~60 ms; text search ~30 ms (`tests/perf.rs`, ADR 0197) |
 | Note search, 1,000 notes: first / warm | ~85-134 ms / 1.5-5 ms |
 
 ## Typing and scrolling (Milestones 3-4)
@@ -162,4 +163,6 @@ takes the executable from 8.8 to 11.2 MB (2026-12-16): regular expressions in GP
 (~0.55 MB), `usvg`'s new text shaper (~0.5 MB), `jiff` (~0.25 MB), accessibility (~0.2 MB) and
 GPUI's own growth (~0.25 MB); the breakdown is in ADR 0195. The MSI was not re-measured. Local
 images shown inline (ADR 0198) add 1.07 MB (11,207,680 → 12,275,200 bytes, 2026-12-20): the image
-decoders GPUI already depended on, no longer dropped by the linker.
+decoders GPUI already depended on, no longer dropped by the linker. Regular expressions in find and
+replace (ADR 0197) add 34 KB (11,207,680 → 11,242,496 bytes measured without ADR 0198, 2026-12-20):
+they use the engine GPUI already links.

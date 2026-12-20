@@ -53,7 +53,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 
 **Finding and view**
 
-- **Find and replace** — In the open note, with match case, replace all and go to line.
+- **Find and replace** — In the open note, with match case, regular expressions (`$1` in the replacement; `\n` finds across lines, as in VS Code), replace all and go to line.
 - **Zoom and wrap** — Text size from 50 % to 400 % (`Ctrl+=`, `Ctrl+-`, `Ctrl`+wheel), word wrap on or off (with a horizontal scrollbar when it is off), a Notepad-style status bar with line, column, character count, zoom, line ending and encoding.
 - **Spelling** — Misspelled words get a wavy underline from Windows' own spell checker. Right-click one for its suggestions, Add to dictionary or Ignore. Windows' autocorrect list applies when a word ends ("teh" becomes "the" as you type; `Ctrl+Z` undoes it). It checks in the first of your Windows languages that has a dictionary. Code, links, web and e-mail addresses, paths and front matter are left alone. Both can be turned off in the View menu.
 - **Themes and narrow windows** — System, Light or Dark. The note list collapses (`Ctrl+\`) and floats over the note in a narrow window.
@@ -84,7 +84,7 @@ The usual Windows editing keys work as in Notepad: arrows, Home/End, Ctrl+arrows
 | Ctrl+Shift+S | Save as another file and go on editing that one |
 | Ctrl+Shift+F, Ctrl+P | Search notes |
 | Ctrl+\ | Show or hide the note list (in a narrow window it floats over the note) |
-| Ctrl+F | Find in the note; Enter / F3 next, Shift+Enter / Shift+F3 previous, Alt+C match case, Esc close |
+| Ctrl+F | Find in the note; Enter / F3 next, Shift+Enter / Shift+F3 previous, Alt+C match case, Alt+R regular expression, Esc close |
 | Ctrl+H | Replace in the note; Enter replace, Ctrl+Alt+Enter / Alt+A replace all, Tab next field |
 | Ctrl+G | Go to line |
 | Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z | Undo / redo |

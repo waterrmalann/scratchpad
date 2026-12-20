@@ -1,6 +1,6 @@
 # 0100. Find in the open note
 Date: 2026-10-09
-Status: Accepted
+Status: Accepted; amended by ADR 0197 (regular expressions)
 
 ## Context
 PLAN §29 asks for Ctrl+F with next/previous, case-insensitive matching (ADR 0006), highlights on
@@ -39,4 +39,4 @@ notes, and highlights must line up with live preview's hidden markers (ADR 0071)
 - New matches an edit creates appear 120 ms after typing stops.
 - A match ending inside a grapheme cluster ("e" in an "e" with a combining accent) selects the
   whole cluster; one starting inside it (the accent on its own) is not counted as current.
-- Replace and regular expressions are left for later (PLAN §29).
+- Replace and regular expressions are left for later (PLAN §29); see ADRs 0140 and 0197.

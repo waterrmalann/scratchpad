@@ -29,6 +29,10 @@ gpui_platform = { version = "0.3.0", default-features = false }
 notify = "8"
 proptest = "1"
 pulldown-cmark = { version = "0.13.4", default-features = false }
+# Regular expressions in find and replace (ADR 0197): the engine behind `regex`, which GPUI already
+# links with these features, so the app shares it. Used directly for searches confined to a range that
+# still see the text around it.
+regex-automata = { version = "0.4.18", default-features = false, features = ["std", "syntax", "meta", "nfa-pikevm", "nfa-backtrack", "hybrid", "dfa-onepass", "perf", "unicode"] }
 # Line breaks are normalized to LF on load (ADR 0003), so ropey only needs to recognise LF.
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
 serde = { version = "1", features = ["derive"] }

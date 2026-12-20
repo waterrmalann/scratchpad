@@ -1,6 +1,6 @@
 # 0140. Replace in the find bar
 Date: 2026-10-09
-Status: Accepted
+Status: Accepted; amended by ADR 0197 (regular expressions)
 
 ## Context
 Notepad parity asks for Find & Replace (PLAN §29 left it for later, ADR 0100). Replacing must not
@@ -34,7 +34,7 @@ fast and undoable in 10 MB notes.
 ## Consequences
 - Replace All in a large note with dense matches keeps a copy of most of the note in the undo
   history, within its budget (ADR 0112).
-- No regular expressions, whole-word matching or preserving case.
+- No regular expressions (added by ADR 0197), whole-word matching or preserving case.
 - Both replace the matched text only: "e" in an "é" written with a combining accent is replaced
   and the accent stays, although the find bar selects the whole letter (ADR 0100). A match that
   starts inside a letter (the accent searched for on its own) is never the current match, so only

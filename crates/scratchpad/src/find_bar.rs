@@ -6,14 +6,15 @@
 //! next match, Shift+Enter and Shift+F3 to the previous one, wrapping around. Escape closes it and
 //! puts the caret back in the note with the match still selected. Ctrl+H, or the chevron on the
 //! left, adds a second row with the replacement: Enter there replaces the selected match and
-//! selects the next, Ctrl+Alt+Enter (or Alt+A) replaces them all. The editor finds, highlights and
-//! replaces the matches; this view is the fields, the count and the buttons.
+//! selects the next, Ctrl+Alt+Enter (or Alt+A) replaces them all. Alt+C matches case, Alt+R makes
+//! the query a regular expression (ADR 0197). The editor finds, highlights and replaces the
+//! matches; this view is the fields, the count and the buttons.
 
 use gpui::{
     App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, SharedString,
     Stateful, Subscription, Window, actions, div, prelude::*, px,
 };
-use scratchpad_editor::search::CaseSensitivity;
+use scratchpad_editor::search::{self, CaseSensitivity, SearchOptions};
 
 use crate::editor_view::{Direction, EditorView};
 use crate::text_input::{TextInput, TextInputEvent};
@@ -32,6 +33,8 @@ actions!(
         CloseFind,
         /// Switch between ignoring case (the default) and matching it.
         ToggleMatchCase,
+        /// Switch between finding the query as it is (the default) and as a regular expression.
+        ToggleRegex,
         /// Open the find bar with its replace row, in the replacement field.
         ReplaceInNote,
         /// Replace every match.
@@ -55,6 +58,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         // Enter is the query field's own Confirm.
         KeyBinding::new("shift-enter", FindPrevious, Some(CONTEXT)),
         KeyBinding::new("alt-c", ToggleMatchCase, Some(CONTEXT)),
+        // VS Code's key (ADR 0197).
+        KeyBinding::new("alt-r", ToggleRegex, Some(CONTEXT)),
         KeyBinding::new("escape", CloseFind, Some("Editor")),
         // Replace (ADR 0140). Enter in the replacement field is its Confirm, which replaces.
         KeyBinding::new(secondary!("h"), ReplaceInNote, None),
@@ -95,6 +100,8 @@ pub struct FindBar {
     query: Entity<TextInput>,
     replacement: Entity<TextInput>,
     case: CaseSensitivity,
+    /// The query is a regular expression. Kept, like `case`, while the window is open.
+    regex: bool,
     open: bool,
     /// The replace row is shown.
     replacing: bool,
@@ -116,6 +123,7 @@ impl FindBar {
             query,
             replacement,
             case: CaseSensitivity::Insensitive,
+            regex: false,
             open: false,
             replacing: false,
             _subscriptions: subscriptions,
@@ -140,8 +148,9 @@ impl FindBar {
     }
 
     /// The count shown next to the query: "3 of 12", "12 matches", "No results", or nothing
-    /// while there is no query or it has not been searched yet. After Replace All, how many
-    /// matches it replaced.
+    /// while there is no query, it has not been searched yet or it is not a valid regular
+    /// expression. "12+ matches" when a regular expression search stopped early. After Replace
+    /// All, how many matches it replaced.
     pub fn status(&self, cx: &App) -> String {
         let Some(status) = self.editor.read(cx).find_status() else {
             return String::new();
@@ -149,16 +158,28 @@ impl FindBar {
         if let Some(replaced) = status.replaced {
             return format!("Replaced {replaced}");
         }
+        // A regular expression search that stopped early found at least this many.
+        let more = if status.complete { "" } else { "+" };
         match (status.current, status.total) {
-            (_, 0) => "No results".into(),
-            (Some(current), total) => format!("{} of {total}", current + 1),
-            (None, 1) => "1 match".into(),
-            (None, total) => format!("{total} matches"),
+            (_, 0) if status.complete => "No results".into(),
+            (Some(current), total) => format!("{} of {total}{more}", current + 1),
+            (None, 1) if status.complete => "1 match".into(),
+            (None, total) => format!("{total}{more} matches"),
         }
     }
 
     pub fn match_case(&self) -> bool {
         self.case == CaseSensitivity::Sensitive
+    }
+
+    /// Whether the query is a regular expression.
+    pub fn regex(&self) -> bool {
+        self.regex
+    }
+
+    /// Why the query does not compile as a regular expression, if it does not.
+    pub fn error(&self, cx: &App) -> Option<String> {
+        self.editor.read(cx).find_error()
     }
 
     /// Ctrl+F: opens the bar without the replace row, with the selected text as the query if it
@@ -173,13 +194,27 @@ impl FindBar {
     }
 
     fn show(&mut self, replacing: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = self.editor.read(cx).editor();
+        let view = self.editor.read(cx);
+        // A match of the pattern is selected after Enter: Ctrl+H then keeps the pattern rather
+        // than replace it with what it found.
+        let on_match = self.open
+            && self.regex
+            && view
+                .find_status()
+                .is_some_and(|status| status.current.is_some());
+        let editor = view.editor();
         let selection = editor.selection().range();
         // Checked before copying: the selection may be all of a 10 MB note.
         let len = selection.end.0 - selection.start.0;
-        if (1..=MAX_QUERY_FROM_SELECTION).contains(&len) {
+        if !on_match && (1..=MAX_QUERY_FROM_SELECTION).contains(&len) {
             let selected = editor.buffer().text_for_range(selection).into_owned();
             if !selected.contains('\n') {
+                // As in VS Code, a regular expression that finds the selected text.
+                let selected = if self.regex {
+                    search::escape(&selected)
+                } else {
+                    selected
+                };
                 self.query
                     .update(cx, |query, cx| query.set_text(&selected, cx));
             }
@@ -235,6 +270,12 @@ impl FindBar {
         cx.notify();
     }
 
+    fn toggle_regex(&mut self, cx: &mut Context<Self>) {
+        self.regex = !self.regex;
+        self.search(cx);
+        cx.notify();
+    }
+
     /// Shows or hides the replace row. Hiding it takes focus out of the replacement.
     fn toggle_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.replacing = !self.replacing;
@@ -275,9 +316,12 @@ impl FindBar {
 
     fn search(&self, cx: &mut Context<Self>) {
         let query = self.query(cx);
-        let case = self.case;
+        let options = SearchOptions {
+            case: self.case,
+            regex: self.regex,
+        };
         self.editor
-            .update(cx, |editor, cx| editor.find(&query, case, cx));
+            .update(cx, |editor, cx| editor.find(&query, options, cx));
     }
 
     fn on_query_event(
@@ -384,6 +428,37 @@ pub(crate) fn text_button(
         .child(label)
 }
 
+/// A small on/off button for a search option, such as "Aa" for match case: outlined in the accent
+/// colour while on.
+fn option_button(id: &'static str, label: &'static str, on: bool, theme: &Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_none()
+        .h(px(26.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded_md()
+        .border_1()
+        .text_xs()
+        .cursor_pointer()
+        .map(|button| {
+            if on {
+                button
+                    .border_color(theme.accent)
+                    .bg(theme.selection)
+                    .text_color(theme.foreground)
+            } else {
+                button
+                    .border_color(gpui::transparent_black())
+                    .text_color(theme.muted)
+                    .hover(|style| style.bg(theme.foreground.opacity(0.06)))
+            }
+        })
+        .child(label)
+}
+
 impl Focusable for FindBar {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.query.focus_handle(cx)
@@ -416,6 +491,7 @@ impl Render for FindBar {
                 .child(icon)
         };
         let match_case = self.match_case();
+        let error = self.error(cx);
         let can_replace = !self.editor.read(cx).is_read_only();
 
         let find_row = div()
@@ -435,6 +511,9 @@ impl Render for FindBar {
                 // Narrower in a narrow editor, down to room for a few words.
                 .w(px(260.))
                 .min_w(px(120.))
+                .when(error.is_some(), |field| {
+                    field.border_color(theme.callouts.caution)
+                })
                 .child(
                     div()
                         .debug_selector(|| "find-status".into())
@@ -445,33 +524,14 @@ impl Render for FindBar {
                 ),
             )
             .child(
-                div()
-                    .id("find-match-case")
-                    .debug_selector(|| "find-match-case".into())
-                    .flex_none()
-                    .h(px(26.))
-                    .px(px(6.))
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .border_1()
-                    .text_xs()
-                    .cursor_pointer()
-                    .map(|button| {
-                        if match_case {
-                            button
-                                .border_color(theme.accent)
-                                .bg(theme.selection)
-                                .text_color(theme.foreground)
-                        } else {
-                            button
-                                .border_color(gpui::transparent_black())
-                                .text_color(theme.muted)
-                                .hover(|style| style.bg(theme.foreground.opacity(0.06)))
-                        }
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_match_case(cx)))
-                    .child("Aa"),
+                option_button("find-match-case", "Aa", match_case, &theme).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_match_case(cx)),
+                ),
+            )
+            .child(
+                option_button("find-regex", ".*", self.regex, &theme)
+                    .aria_label("Use regular expression")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_regex(cx))),
             )
             .child(
                 icon_button("find-previous", PREVIOUS_ICON).on_click(cx.listener(
@@ -552,6 +612,7 @@ impl Render for FindBar {
             .block_mouse_except_scroll()
             .debug_selector(|| "find-bar".into())
             .on_action(cx.listener(|this, _: &ToggleMatchCase, _, cx| this.toggle_match_case(cx)))
+            .on_action(cx.listener(|this, _: &ToggleRegex, _, cx| this.toggle_regex(cx)))
             .on_action(cx.listener(|this, _: &ReplaceAll, _, cx| this.replace(true, cx)))
             .on_action(
                 cx.listener(|this, _: &SwitchField, window, cx| this.switch_field(window, cx)),
@@ -573,6 +634,18 @@ impl Render for FindBar {
                     .flex_col()
                     .gap_1()
                     .child(find_row)
+                    // Under the query, as in VS Code: why the regular expression does not compile.
+                    .children(error.map(|error| {
+                        div()
+                            .debug_selector(|| "find-error".into())
+                            .max_w(px(260.))
+                            .px_2()
+                            .text_xs()
+                            .text_color(theme.callouts.caution)
+                            .child(SharedString::from(format!(
+                                "Invalid regular expression: {error}"
+                            )))
+                    }))
                     .children(replace_row),
             )
     }

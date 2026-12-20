@@ -51,7 +51,7 @@ with every new ADR.
 | [0091](0091-per-user-msi-installer.md) | Per-user MSI installer built with WiX | Accepted |
 | [0092](0092-file-associations-deferred.md) | File associations are deferred until the app opens file arguments | Accepted; amended by 0145, 0095 |
 | [0095](0095-open-with-for-markdown-and-text-files.md) | The installer offers Scratchpad in "Open with" for .md, .markdown and .txt | Accepted; amends 0092 |
-| [0100](0100-find-in-the-open-note.md) | Find in the open note | Accepted |
+| [0100](0100-find-in-the-open-note.md) | Find in the open note | Accepted; amended by 0197 |
 | [0110](0110-startup-time-is-gpui-platform-init.md) | Startup time is GPUI's platform initialisation; load fonts alongside it | Accepted; amended by 0195 |
 | [0111](0111-saves-and-recovery-snapshots-share-the-rope.md) | Saves and recovery snapshots share the rope instead of copying the text | Accepted |
 | [0112](0112-undo-history-budget.md) | A size budget for the undo history | Accepted |
@@ -66,7 +66,7 @@ with every new ADR.
 | [0135](0135-collapsible-sidebar-and-narrow-windows.md) | A collapsible sidebar that floats over the note in narrow windows | Accepted |
 | [0136](0136-confirm-before-deleting-a-note.md) | Confirm before deleting a note | Accepted |
 | [0137](0137-notepad-style-status-bar.md) | A Notepad-style status bar | Accepted |
-| [0140](0140-replace-in-the-find-bar.md) | Replace in the find bar | Accepted |
+| [0140](0140-replace-in-the-find-bar.md) | Replace in the find bar | Accepted; amended by 0197 |
 | [0141](0141-go-to-line.md) | Go to line | Accepted |
 | [0145](0145-files-from-outside-the-notes-folder.md) | Files from outside the notes folder are edited in place like notes | Accepted; amended by 0192 |
 | [0146](0146-save-as.md) | Save As writes the text to a chosen file and goes on editing that file | Accepted |
@@ -87,4 +87,5 @@ with every new ADR.
 | [0193](0193-files-too-large-to-edit-open-read-only.md) | Files too large to edit open read-only, read in pieces | Accepted; amends 0007, 0012 and 0145 |
 | [0194](0194-collapsible-headings.md) | Sections fold under their headings | Accepted; amends 0030, 0041 and 0150 |
 | [0195](0195-gpui-0-3-and-no-font-warm-up.md) | GPUI 0.3: one Direct3D device, and no font warm-up | Accepted; amends 0110 |
+| [0197](0197-regular-expressions-in-find-and-replace.md) | Regular expressions in find and replace, line by line or across lines as in VS Code | Accepted; amends 0100 and 0140 |
 | [0198](0198-local-images-shown-inline.md) | Local images are shown inline in live preview | Accepted; amends 0185 |

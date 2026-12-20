@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::{Range, RangeInclusive};
 
 use crate::buffer::{Buffer, normalize_line_endings};
@@ -5,7 +6,7 @@ use crate::coords::{Bias, ByteOffset, to_usize_range};
 use crate::history::{Edit, EditKind, History};
 use crate::motion::{self, Motion};
 use crate::replacements::Replacements;
-use crate::search::{self, CaseSensitivity};
+use crate::search::{CaseSensitivity, Query};
 use crate::selection::{Goal, Selection};
 
 /// [`Editor::replace_all`] replaces matches fewer bytes apart than this as one edit.
@@ -270,34 +271,78 @@ impl Editor {
         self.edit(range, text, EditKind::Other, None);
     }
 
-    /// Replaces every match of `query` (as [`search::find_all`] finds them in the text as it is now) with
+    /// Replaces every match of `query` (as [`find_all`](crate::search::find_all) finds them in the text as it is now) with
     /// `replacement`, taken literally, as one undo step. Returns how many were replaced.
     ///
     /// The cursor ends up where its text went: after the replacement if it was inside a match, else shifted
     /// by the replacements before it. Undo brings back the selection from before.
     pub fn replace_all(&mut self, query: &str, case: CaseSensitivity, replacement: &str) -> usize {
+        let query = Query::Text {
+            text: query.to_owned(),
+            case,
+        };
+        self.replace_all_matching(&query, replacement)
+    }
+
+    /// [`replace_all`](Self::replace_all) for any query. With a regular expression, `replacement` may refer
+    /// to its groups (see [`Pattern::replacer`](crate::search::Pattern::replacer)).
+    pub fn replace_all_matching(&mut self, query: &Query, replacement: &str) -> usize {
         let text = self.buffer.normalized_text();
-        let matches = search::find_all(&text, query, case);
+        let matches = query.find_all(&text);
         if matches.is_empty() {
             return 0;
         }
-        let replacement = normalize_line_endings(replacement);
-        let cursor = offset_after_replacing(self.selection.head, &matches, replacement.len());
+        match query {
+            Query::Text { .. } => {
+                let replacement = normalize_line_endings(replacement);
+                self.replace_matches(&text, &matches, |_| replacement.clone());
+            }
+            Query::Regex(pattern) => {
+                let mut replacer = pattern.replacer(replacement);
+                self.replace_matches(&text, &matches, |found| {
+                    Cow::Owned(replacer.replacement(&text, found.start.0..found.end.0))
+                });
+            }
+        }
+        matches.len()
+    }
+
+    fn replace_matches<'r>(
+        &mut self,
+        text: &str,
+        matches: &[Range<ByteOffset>],
+        mut replacement: impl FnMut(&Range<ByteOffset>) -> Cow<'r, str>,
+    ) {
+        let head = self.selection.head.0;
+        // Where the cursor goes: see `replace_all`.
+        let mut cursor = None;
+        let mut moved = 0_isize;
         // An edit costs about 10 µs, so 600,000 matches in a 10 MB note would take seconds one by one.
         // Matches close together are replaced as one edit of the text from the first to the last, which
         // bounds the edits by the length of the text and keeps the copied text between them short.
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-        for found in &matches {
+        for found in matches {
             let (start, end) = (found.start.0, found.end.0);
+            let new = replacement(found);
+            if cursor.is_none() {
+                if end <= head {
+                    moved += new.len() as isize - (end - start) as isize;
+                } else if start < head {
+                    cursor = Some(start.saturating_add_signed(moved) + new.len());
+                } else {
+                    cursor = Some(head.saturating_add_signed(moved));
+                }
+            }
             match edits.last_mut() {
-                Some((range, new)) if start - range.end < MERGE_GAP_BYTES => {
-                    new.push_str(&text[range.end..start]);
-                    new.push_str(&replacement);
+                Some((range, edit)) if start - range.end < MERGE_GAP_BYTES => {
+                    edit.push_str(&text[range.end..start]);
+                    edit.push_str(&new);
                     range.end = end;
                 }
-                _ => edits.push((start..end, replacement.clone().into_owned())),
+                _ => edits.push((start..end, new.into_owned())),
             }
         }
+        let cursor = ByteOffset(cursor.unwrap_or_else(|| head.saturating_add_signed(moved)));
         self.transact(|editor| {
             // Back to front, so the ranges still to replace stay where the search found them.
             for (range, new) in edits.iter().rev() {
@@ -306,7 +351,6 @@ impl Editor {
             }
             editor.set_selection(Selection::cursor(cursor));
         });
-        matches.len()
     }
 
     /// The range of the in-progress IME composition, if any.
@@ -439,23 +483,6 @@ impl Editor {
             inserted: text,
         };
         self.history.record(edit, kind, before, self.selection);
-    }
-}
-
-/// Where `offset` is once each of the sorted `matches` is replaced by `replacement_len` bytes. An offset inside
-/// a match goes after its replacement.
-fn offset_after_replacing(
-    offset: ByteOffset,
-    matches: &[Range<ByteOffset>],
-    replacement_len: usize,
-) -> ByteOffset {
-    let before = matches.partition_point(|m| m.end <= offset);
-    let removed: usize = matches[..before].iter().map(|m| m.end.0 - m.start.0).sum();
-    match matches.get(before) {
-        Some(m) if m.start < offset => {
-            ByteOffset(m.start.0 - removed + (before + 1) * replacement_len)
-        }
-        _ => ByteOffset(offset.0 - removed + before * replacement_len),
     }
 }
 

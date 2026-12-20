@@ -771,3 +771,263 @@ fn the_bar_with_the_replace_row_fits_in_a_narrow_editor(cx: &mut TestAppContext)
         );
     }
 }
+
+// --- Regular expressions (ADR 0197) ---
+
+impl Find<'_> {
+    fn regex(&mut self) -> bool {
+        self.bar.read_with(self.cx, |bar, _| bar.regex())
+    }
+
+    fn error(&mut self) -> Option<String> {
+        self.bar.read_with(self.cx, |bar, cx| bar.error(cx))
+    }
+}
+
+#[gpui::test]
+fn alt_r_and_the_button_make_the_query_a_regular_expression(cx: &mut TestAppContext) {
+    let mut find = open(cx, "cat cot c.t");
+    find.keys("ctrl-f");
+    find.cx.simulate_input("c.t");
+    find.wait();
+    assert!(!find.regex());
+    assert_eq!(find.status(), "1 of 1");
+    assert_eq!(find.selection(), 8..11);
+
+    find.keys("alt-r");
+    assert!(find.regex());
+    find.wait();
+    assert_eq!(find.status(), "3 of 3", "the selected match is the third");
+    assert_eq!(find.highlights().len(), 2, "all but the selected one");
+
+    common::click("find-regex", find.cx);
+    assert!(!find.regex());
+    find.wait();
+    assert_eq!(find.status(), "1 of 1");
+
+    // Kept when the bar closes and opens again, like match case.
+    common::click("find-regex", find.cx);
+    find.keys("escape ctrl-f");
+    assert!(find.regex());
+}
+
+#[gpui::test]
+fn an_invalid_pattern_shows_why_and_matches_nothing(cx: &mut TestAppContext) {
+    let mut find = open(cx, "(a) (b)");
+    find.keys("ctrl-f alt-r");
+    find.cx.simulate_input("(a");
+    find.wait();
+    assert_eq!(find.error().as_deref(), Some("unclosed group"));
+    assert!(common::is_rendered("find-error", find.cx));
+    assert_eq!(find.status(), "");
+    assert!(find.highlights().is_empty());
+    let selection = find.selection();
+    find.keys("enter shift-enter f3");
+    assert_eq!(find.selection(), selection, "nothing to go to");
+
+    // Typing on fixes it.
+    find.cx.simulate_input(")");
+    find.wait();
+    assert_eq!(find.error(), None);
+    assert!(!common::is_rendered("find-error", find.cx));
+    assert_eq!(find.status(), "1 of 1");
+    assert_eq!(find.selected_text(), "a");
+
+    // As text, the same query is fine.
+    find.keys("ctrl-a");
+    find.cx.simulate_input("(a");
+    find.keys("alt-r");
+    find.wait();
+    assert_eq!(find.error(), None);
+    assert_eq!(find.status(), "1 of 1");
+}
+
+#[gpui::test]
+fn next_and_previous_step_through_empty_matches(cx: &mut TestAppContext) {
+    let mut find = open(cx, "one\ntwo\nthree");
+    find.keys("ctrl-f alt-r");
+    find.cx.simulate_input("^");
+    find.wait();
+    assert_eq!(find.status(), "1 of 3");
+    assert_eq!(find.selection(), 0..0);
+    find.keys("enter");
+    assert_eq!((find.status(), find.selection()), ("2 of 3".into(), 4..4));
+    find.keys("f3");
+    assert_eq!((find.status(), find.selection()), ("3 of 3".into(), 8..8));
+    find.keys("enter");
+    assert_eq!(find.selection(), 0..0, "wraps around");
+    find.keys("shift-enter");
+    assert_eq!(find.selection(), 8..8);
+    find.keys("shift-enter");
+    assert_eq!(find.selection(), 4..4);
+
+    // `o*` matches the "o"s, and nothing at every other place: 12 matches, each reached once
+    // before going around again.
+    find.keys("ctrl-a");
+    find.cx.simulate_input("o*");
+    find.wait();
+    // Typing "o" selected the "o" of "two", which `o*` finds too.
+    assert_eq!(find.status(), "6 of 12");
+    let mut seen = Vec::new();
+    for _ in 0..24 {
+        find.keys("enter");
+        seen.push(find.selection());
+    }
+    assert_eq!(seen[..12], seen[12..]);
+    let mut distinct = seen[..12].to_vec();
+    distinct.sort_by_key(|range| range.start);
+    distinct.dedup();
+    assert_eq!(distinct.len(), 12);
+    assert!(seen.contains(&(0..1)) && seen.contains(&(6..7)) && seen.contains(&(13..13)));
+}
+
+#[gpui::test]
+fn a_pattern_with_a_line_break_finds_across_lines(cx: &mut TestAppContext) {
+    let mut find = open(cx, "one\ntwo\nthree\n");
+    find.keys("ctrl-f alt-r");
+    find.cx.simulate_input("o\\r?\\nt");
+    find.wait();
+    assert_eq!(find.status(), "1 of 1");
+    assert_eq!(find.selected_text(), "o\nt");
+    // Without the line break, `\s` does not reach the next line, as in VS Code.
+    find.keys("ctrl-a");
+    find.cx.simulate_input("o\\s*t");
+    find.wait();
+    assert_eq!(find.status(), "No results");
+}
+
+#[gpui::test]
+fn replace_and_replace_all_use_the_groups_and_undo_in_one_step(cx: &mut TestAppContext) {
+    let original = "ann@example\nbob@test\ncat@home";
+    let mut find = open(cx, original);
+    find.keys("ctrl-f alt-r");
+    find.cx.simulate_input("(\\w+)@(?<host>\\w+)");
+    find.wait();
+    assert_eq!(find.selection(), 0..11);
+    // With a match selected, Ctrl+H keeps the pattern.
+    find.keys("ctrl-h");
+    assert_eq!(find.query(), "(\\w+)@(?<host>\\w+)");
+    find.cx.simulate_input("${host}: $1 $$");
+
+    find.keys("enter");
+    assert_eq!(find.text(), "example: ann $\nbob@test\ncat@home");
+    assert_eq!(find.selected_text(), "bob@test");
+    find.keys("ctrl-alt-enter");
+    assert_eq!(find.text(), "example: ann $\ntest: bob $\nhome: cat $");
+    assert_eq!(find.status(), "Replaced 2");
+
+    find.focus_editor();
+    find.keys("ctrl-z");
+    assert_eq!(
+        find.text(),
+        "example: ann $\nbob@test\ncat@home",
+        "Replace All in one step"
+    );
+    find.keys("ctrl-z");
+    assert_eq!(find.text(), original, "and Replace in one");
+}
+
+#[gpui::test]
+fn replace_all_with_an_empty_match_inserts_at_each_line(cx: &mut TestAppContext) {
+    let mut find = open(cx, "one\ntwo");
+    find.keys("ctrl-f alt-r");
+    find.cx.simulate_input("^");
+    find.wait();
+    find.keys("ctrl-h");
+    find.cx.simulate_input("> ");
+    // Replace inserts at the empty match and moves to the next.
+    find.keys("enter");
+    assert_eq!(find.text(), "> one\ntwo");
+    assert_eq!(find.selection(), 6..6);
+    find.keys("alt-a");
+    assert_eq!(find.text(), "> > one\n> two");
+    find.focus_editor();
+    find.keys("ctrl-z");
+    assert_eq!(find.text(), "> one\ntwo");
+}
+
+#[gpui::test]
+fn ctrl_f_escapes_the_selection_for_a_regular_expression(cx: &mut TestAppContext) {
+    let mut find = open(cx, "a.b axb a.b");
+    find.keys("ctrl-f alt-r escape");
+    find.keys("ctrl-home shift-right shift-right shift-right ctrl-f");
+    assert_eq!(find.query(), "a\\.b");
+    find.wait();
+    assert_eq!(find.status(), "1 of 2");
+}
+
+#[gpui::test]
+fn regular_expressions_are_searched_in_the_background(cx: &mut TestAppContext) {
+    // In a short note the first search is at once; the ones after a pause in typing in the note
+    // run in the background, since a pattern may take long.
+    let mut find = open(cx, "needle hay");
+    find.keys("ctrl-f alt-r");
+    find.cx.simulate_input("ne+dle");
+    assert_eq!(find.status(), "1 of 1");
+    assert_eq!(find.background_searches(), 0);
+    find.focus_editor();
+    find.keys("ctrl-end");
+    find.cx.simulate_input(" needle");
+    find.wait();
+    assert_eq!(find.background_searches(), 1);
+    assert_eq!(find.status(), "2 matches");
+
+    let line = "lorem ipsum dolor sit amet\n";
+    let text = format!(
+        "{}needle",
+        line.repeat(BACKGROUND_SEARCH_BYTES / line.len() + 1)
+    );
+    find.editor
+        .update(find.cx, |editor, cx| editor.set_text(&text, cx));
+    find.keys("ctrl-f");
+    find.cx.simulate_input("n[e]+dle");
+    find.wait();
+    assert_eq!(find.status(), "1 of 1");
+    assert_eq!(find.selected_text(), "needle");
+}
+
+#[gpui::test]
+fn a_read_only_note_is_searched_but_not_replaced_with_a_pattern(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Latin1.md");
+    std::fs::write(&path, b"caf\xE9 cat cot").unwrap();
+    let mut find = open_in(dir.path(), cx);
+    find.keys("ctrl-f alt-r");
+    find.cx.simulate_input("c.t");
+    find.wait();
+    assert_eq!(find.status(), "1 of 2");
+    find.keys("ctrl-h");
+    find.cx.simulate_input("$0$0");
+    find.keys("enter alt-a");
+    assert_eq!(find.text(), "caf\u{FFFD} cat cot");
+}
+
+#[gpui::test]
+fn a_large_pattern_is_compiled_in_the_background(cx: &mut TestAppContext) {
+    let word = "w".repeat(60);
+    let mut find = open(cx, &format!("short {word} words"));
+    find.keys("ctrl-f alt-r");
+    // Unicode `\w` repeated 50 times takes tens of milliseconds to compile.
+    find.cx.simulate_input("\\w{50}");
+    assert_eq!(find.status(), "", "not compiled yet");
+    assert_eq!(find.error(), None);
+    find.wait();
+    assert_eq!(find.background_searches(), 1);
+    assert_eq!(find.status(), "1 of 1");
+    assert_eq!(find.selection(), 6..56);
+
+    // Replace All does not wait for the search.
+    find.keys("ctrl-h");
+    find.cx.simulate_input("x");
+    find.keys("shift-tab ctrl-a");
+    find.cx.simulate_input("\\w{51}");
+    find.keys("alt-a");
+    assert_eq!(find.text(), "short xwwwwwwwww words");
+
+    // Too large even for the background.
+    find.keys("ctrl-a");
+    find.cx.simulate_input("\\w{1000}{1000}");
+    find.wait();
+    assert_eq!(find.error().as_deref(), Some("the pattern is too large"));
+    assert_eq!(find.status(), "");
+}
