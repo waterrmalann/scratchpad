@@ -16,6 +16,7 @@ macro_rules! secondary {
     }};
 }
 
+pub mod a11y;
 pub mod actions;
 mod app;
 pub mod app_window;

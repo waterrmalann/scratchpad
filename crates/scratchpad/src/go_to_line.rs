@@ -3,8 +3,8 @@
 //! Enter goes, Escape cancels; either way the caret is back in the note. See ADR 0141.
 
 use gpui::{
-    ClickEvent, Context, Entity, EventEmitter, Focusable, KeyBinding, SharedString, Subscription,
-    Window, actions, div, prelude::*, px,
+    ClickEvent, Context, Entity, EventEmitter, Focusable, KeyBinding, Role, SharedString,
+    Subscription, Window, actions, div, prelude::*, px,
 };
 
 use crate::editor_view::EditorView;
@@ -46,6 +46,7 @@ impl GoToLineBox {
         };
         let input = cx.new(|cx| {
             let mut input = TextInput::new("Line", cx);
+            input.set_accessible_label("Line number");
             input.set_text(&(line + 1).to_string(), cx);
             input.select_all(cx);
             input
@@ -114,8 +115,13 @@ impl GoToLineBox {
 impl Render for GoToLineBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let line_count = SharedString::from(format!("of {}", self.line_count));
         div()
+            .id("go-to-line")
             .debug_selector(|| "go-to-line".into())
+            .role(Role::Group)
+            .aria_label("Go to line")
+            .aria_description(line_count.clone())
             .block_mouse_except_scroll()
             // Wraps onto two rows in an editor too narrow for one.
             .max_w_full()
@@ -137,7 +143,7 @@ impl Render for GoToLineBox {
                     .px_1()
                     .text_xs()
                     .text_color(theme.muted)
-                    .child(SharedString::from(format!("of {}", self.line_count))),
+                    .child(line_count),
             )
             .child(
                 text_button("go-to-line-go", "Go to", true, &theme)

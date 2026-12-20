@@ -9,10 +9,11 @@ use std::path::PathBuf;
 
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
-    PathPromptOptions, SharedString, Stateful, Subscription, Task, Window, actions, div,
+    PathPromptOptions, Role, SharedString, Stateful, Subscription, Task, Window, actions, div,
     prelude::*, px,
 };
 
+use crate::a11y::A11yExt;
 use crate::notes::Notes;
 use crate::settings;
 use crate::theme::{ActiveTheme, Theme, ThemeMode, typography};
@@ -180,9 +181,17 @@ impl SettingsPanel {
         let current = cx.theme_mode();
         let segments = THEMES.map(|(mode, label)| {
             let selected = mode == current;
+            let position = THEMES.iter().position(|(m, _)| *m == mode).unwrap_or(0) + 1;
             div()
                 .id(label)
                 .debug_selector(move || format!("theme:{label}"))
+                // A radio group for screen readers; the arrow keys move the choice (ADR 0196).
+                .role(Role::RadioButton)
+                .aria_label(label)
+                .aria_toggled(selected.into())
+                .aria_position_in_set(position)
+                .aria_size_of_set(THEMES.len())
+                .when(selected, |segment| segment.aria_active_descendant())
                 .px_3()
                 .py(px(3.))
                 .rounded(px(4.))
@@ -206,6 +215,8 @@ impl SettingsPanel {
                 .id("theme-picker")
                 .key_context("ThemePicker")
                 .track_focus(&self.theme_focus)
+                .role(Role::RadioGroup)
+                .aria_label("Theme")
                 .on_action(cx.listener(Self::previous_theme))
                 .on_action(cx.listener(Self::next_theme))
                 .flex()
@@ -226,6 +237,7 @@ impl SettingsPanel {
 
     fn render_notes_folder(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let dir = self.notes.read(cx).location().dir.clone();
+        let path = SharedString::from(dir.display().to_string());
         let change = if self.notes_dir_overridden {
             disabled_button("Change\u{2026}", theme)
         } else {
@@ -247,14 +259,20 @@ impl SettingsPanel {
             .gap_2()
             .child(
                 div()
+                    .id("notes-folder-path")
                     .debug_selector(|| "notes-folder-path".into())
+                    .role(Role::Label)
+                    .aria_label(path.clone())
                     .text_color(theme.foreground)
-                    .child(SharedString::from(dir.display().to_string())),
+                    .child(path),
             )
             .when(self.notes_dir_overridden, |section| {
                 section.child(
                     div()
+                        .id("notes-folder-overridden")
                         .debug_selector(|| "notes-folder-overridden".into())
+                        .role(Role::Label)
+                        .aria_label("Set by the SCRATCHPAD_NOTES_DIR environment variable.")
                         .text_color(theme.muted)
                         .child("Set by the SCRATCHPAD_NOTES_DIR environment variable."),
                 )
@@ -275,8 +293,21 @@ impl SettingsPanel {
             .border_color(theme.border)
             .text_xs()
             .text_color(theme.muted)
-            .child(version)
-            .children(config)
+            .child(
+                div()
+                    .id("version")
+                    .role(Role::Label)
+                    .aria_label(version)
+                    .child(version),
+            )
+            .children(config.map(|config| {
+                let config = SharedString::from(config);
+                div()
+                    .id("settings-file")
+                    .role(Role::Label)
+                    .aria_label(config.clone())
+                    .child(config)
+            }))
     }
 }
 
@@ -329,6 +360,8 @@ fn button(
         .id(id)
         .debug_selector(move || format!("button:{id}"))
         .track_focus(focus)
+        .role(Role::Button)
+        .aria_label(label)
         .px_3()
         .py(px(3.))
         .rounded_md()
@@ -347,6 +380,9 @@ fn disabled_button(label: &'static str, theme: &Theme) -> Stateful<Div> {
     div()
         .id("change-folder-disabled")
         .debug_selector(|| "button:change-folder-disabled".into())
+        .role(Role::Button)
+        .aria_label(label)
+        .a11y_node(|node| node.set_disabled())
         .px_3()
         .py(px(3.))
         .rounded_md()
@@ -364,6 +400,10 @@ fn section(label: &'static str, theme: &Theme, content: impl IntoElement) -> Div
         .gap_2()
         .child(
             div()
+                .id(label)
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(label)
                 .text_color(theme.foreground)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(label),
@@ -385,6 +425,9 @@ impl Render for SettingsPanel {
             .id("close-settings")
             .debug_selector(|| "button:close-settings".into())
             .track_focus(&self.close_focus)
+            .role(Role::Button)
+            .aria_label("Close settings")
+            .a11y_keys("Escape")
             .size(px(28.))
             .flex()
             .items_center()
@@ -413,6 +456,10 @@ impl Render for SettingsPanel {
             .pt_3()
             .child(
                 div()
+                    .id("settings-title")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label("Settings")
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Settings"),
@@ -438,6 +485,8 @@ impl Render for SettingsPanel {
         let panel = div()
             .id("settings")
             .debug_selector(|| "settings".into())
+            .role(Role::Dialog)
+            .aria_label("Settings")
             .key_context("SettingsPanel")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::close))

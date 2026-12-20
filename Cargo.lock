@@ -4897,6 +4897,7 @@ dependencies = [
  "scratchpad-core",
  "scratchpad-editor",
  "scratchpad-spell",
+ "serde_json",
  "tempfile",
  "tracing",
  "tracing-subscriber",

@@ -9,7 +9,9 @@
 use std::io;
 use std::time::Duration;
 
-use gpui::{App, Global, IntoElement, SharedString, Task, div, prelude::*, px};
+use gpui::{App, Global, IntoElement, Role, SharedString, Task, div, prelude::*, px};
+
+use crate::a11y::A11yExt;
 
 use crate::theme::ActiveTheme;
 
@@ -97,6 +99,10 @@ pub fn render(cx: &App) -> Option<impl IntoElement + use<>> {
                 div()
                     .id("toast")
                     .debug_selector(|| "toast".into())
+                    // Read out when it shows, without interrupting (ADR 0196).
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .a11y_node(|node| node.set_live(gpui::accesskit::Live::Polite))
                     .max_w(px(520.))
                     .mx_4()
                     .px_4()

@@ -105,6 +105,11 @@ pub fn open_with(
     // Like the real app's window after launch; focus-out events need an active window.
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
+    // Every test can run with a screen reader connected, which builds the accessibility tree
+    // each frame and checks it (GPUI panics on duplicate nodes in debug builds).
+    if std::env::var_os("SCRATCHPAD_TEST_SCREEN_READER").is_some() {
+        connect_screen_reader(cx);
+    }
     (root, cx)
 }
 
@@ -289,4 +294,222 @@ pub fn right_click(selector: &str, cx: &mut VisualTestContext) {
 pub fn answer_prompt(button: &str, cx: &mut VisualTestContext) {
     cx.simulate_prompt_answer(button);
     cx.run_until_parked();
+}
+
+// --- The accessibility tree (ADR 0196) ---
+
+/// Connects a screen reader to the window, as Narrator or NVDA starting would: from the next
+/// frame on, GPUI builds the accessibility tree.
+pub fn connect_screen_reader(cx: &mut VisualTestContext) {
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+}
+
+/// The accessibility tree of the window's last frame, as a screen reader gets it (through
+/// GPUI's dump of it). Draws a frame first.
+pub fn a11y_tree(cx: &mut VisualTestContext) -> A11yTree {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let json = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("no accessibility tree: call connect_screen_reader first");
+    let dump: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let nodes = dump["nodes"].as_object().unwrap().clone();
+    A11yTree {
+        root: dump["root"].as_str().unwrap().to_owned(),
+        focus: dump["active_descendant_focus"]
+            .as_str()
+            .or(dump["gpui_focus"].as_str())
+            .map(str::to_owned),
+        nodes: nodes.into_iter().collect(),
+    }
+}
+
+pub struct A11yTree {
+    root: String,
+    focus: Option<String>,
+    nodes: std::collections::HashMap<String, serde_json::Value>,
+}
+
+/// A node of an [`A11yTree`].
+#[derive(Clone, Copy)]
+pub struct A11yNode<'a> {
+    tree: &'a A11yTree,
+    key: &'a str,
+}
+
+impl A11yTree {
+    pub fn root(&self) -> A11yNode<'_> {
+        self.node(&self.root)
+    }
+
+    fn node<'a>(&'a self, key: &'a str) -> A11yNode<'a> {
+        A11yNode { tree: self, key }
+    }
+
+    /// Every node with `role` (AccessKit's name for it, e.g. `"Button"`), in tree order.
+    pub fn all(&self, role: &str) -> Vec<A11yNode<'_>> {
+        self.root().descendants(role)
+    }
+
+    /// The node with `role` and `label`, which must be the only one.
+    pub fn find(&self, role: &str, label: &str) -> A11yNode<'_> {
+        let found: Vec<_> = self
+            .all(role)
+            .into_iter()
+            .filter(|node| node.label() == Some(label))
+            .collect();
+        match found[..] {
+            [node] => node,
+            [] => panic!(
+                "no {role} labelled {label:?}; the {role}s are {:?}",
+                self.all(role)
+                    .iter()
+                    .map(|node| node.label())
+                    .collect::<Vec<_>>()
+            ),
+            _ => panic!("{} {role}s labelled {label:?}", found.len()),
+        }
+    }
+
+    /// Whether a node with `role` and `label` is in the tree.
+    pub fn has(&self, role: &str, label: &str) -> bool {
+        self.all(role)
+            .iter()
+            .any(|node| node.label() == Some(label))
+    }
+
+    /// The node a screen reader reads as focused.
+    pub fn focused(&self) -> A11yNode<'_> {
+        self.node(self.focus.as_deref().expect("nothing is focused"))
+    }
+}
+
+impl<'a> A11yNode<'a> {
+    fn json(&self) -> &'a serde_json::Value {
+        &self.tree.nodes[self.key]
+    }
+
+    fn aria(&self, property: &str) -> Option<&'a serde_json::Value> {
+        self.json()["aria"].get(property)
+    }
+
+    fn aria_str(&self, property: &str) -> Option<&'a str> {
+        self.aria(property).and_then(|value| value.as_str())
+    }
+
+    pub fn role(&self) -> &'a str {
+        self.aria_str("role").unwrap()
+    }
+
+    pub fn label(&self) -> Option<&'a str> {
+        self.aria_str("label")
+    }
+
+    pub fn value(&self) -> Option<&'a str> {
+        self.aria_str("value")
+    }
+
+    pub fn description(&self) -> Option<&'a str> {
+        self.aria_str("description")
+    }
+
+    pub fn placeholder(&self) -> Option<&'a str> {
+        self.aria_str("placeholder")
+    }
+
+    pub fn keyboard_shortcut(&self) -> Option<&'a str> {
+        self.aria_str("keyboard_shortcut")
+    }
+
+    pub fn selected(&self) -> Option<bool> {
+        self.aria("selected").and_then(|value| value.as_bool())
+    }
+
+    pub fn expanded(&self) -> Option<bool> {
+        self.aria("expanded").and_then(|value| value.as_bool())
+    }
+
+    /// `"True"`, `"False"` or `"Mixed"`.
+    pub fn toggled(&self) -> Option<&'a str> {
+        self.aria_str("toggled")
+    }
+
+    pub fn level(&self) -> Option<u64> {
+        self.aria("level").and_then(|value| value.as_u64())
+    }
+
+    /// 1-based, as screen readers say it ("3 of 10").
+    pub fn position_in_set(&self) -> Option<u64> {
+        self.aria("position_in_set")
+            .and_then(|value| value.as_u64())
+    }
+
+    pub fn size_of_set(&self) -> Option<u64> {
+        self.aria("size_of_set").and_then(|value| value.as_u64())
+    }
+
+    /// The actions it offers, e.g. `"Click"`, `"Focus"`.
+    pub fn actions(&self) -> Vec<&'a str> {
+        self.aria("on_action")
+            .and_then(|value| value.as_array())
+            .map(|actions| actions.iter().filter_map(|a| a.as_str()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Its AccessKit node id, as in the text positions of a text selection.
+    pub fn id(&self) -> u64 {
+        self.json()["accesskit_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    pub fn is(&self, other: A11yNode) -> bool {
+        self.key == other.key
+    }
+
+    pub fn children(&self) -> Vec<A11yNode<'a>> {
+        self.json()["children"]
+            .as_array()
+            .map(|children| {
+                children
+                    .iter()
+                    .map(|child| self.tree.node(child.as_str().unwrap()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Its descendants with `role`, in tree order.
+    pub fn descendants(&self, role: &str) -> Vec<A11yNode<'a>> {
+        let mut found = Vec::new();
+        for child in self.children() {
+            if child.role() == role {
+                found.push(child);
+            }
+            found.extend(child.descendants(role));
+        }
+        found
+    }
+
+    /// The child with `role` and `label`, which must be the only one among its descendants.
+    pub fn find(&self, role: &str, label: &str) -> A11yNode<'a> {
+        let found: Vec<_> = self
+            .descendants(role)
+            .into_iter()
+            .filter(|node| node.label() == Some(label))
+            .collect();
+        assert_eq!(found.len(), 1, "{role} {label:?} under {:?}", self.label());
+        found[0]
+    }
+
+    /// The text of its text runs, as a screen reader reads a text field.
+    pub fn text(&self) -> String {
+        self.descendants("TextRun")
+            .iter()
+            .filter_map(|run| run.value())
+            .collect()
+    }
 }

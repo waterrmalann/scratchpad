@@ -87,6 +87,7 @@ with every new ADR.
 | [0193](0193-files-too-large-to-edit-open-read-only.md) | Files too large to edit open read-only, read in pieces | Accepted; amends 0007, 0012 and 0145 |
 | [0194](0194-collapsible-headings.md) | Sections fold under their headings | Accepted; amends 0030, 0041 and 0150 |
 | [0195](0195-gpui-0-3-and-no-font-warm-up.md) | GPUI 0.3: one Direct3D device, and no font warm-up | Accepted; amends 0110 |
+| [0196](0196-screen-reader-support.md) | Screen readers read the window through UI Automation; the note exposes the lines around the view | Accepted |
 | [0197](0197-regular-expressions-in-find-and-replace.md) | Regular expressions in find and replace, line by line or across lines as in VS Code | Accepted; amends 0100 and 0140 |
 | [0198](0198-local-images-shown-inline.md) | Local images are shown inline in live preview | Accepted; amends 0185 |
 | [0199](0199-unicode-line-breaks-and-word-boundaries.md) | Unicode line breaks (UAX #14) and word and grapheme boundaries (UAX #29) from ICU4X | Accepted; amends 0002, 0004, 0031 and 0052 |

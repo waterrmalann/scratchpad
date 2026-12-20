@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, Focusable, IntoElement, Pixels, Subscription, Task, Window, div, prelude::*,
-    px,
+    Context, Entity, Focusable, IntoElement, Pixels, Role, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 use scratchpad_editor::{ByteOffset, LineEnding};
 
@@ -283,11 +283,25 @@ fn divider(theme: &Theme) -> impl IntoElement {
 }
 
 impl Render for StatusBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let status = &self.status;
+        // Read out by a screen reader's "read status bar" key (ADR 0196).
+        let label = window.is_a11y_active().then(|| {
+            SharedString::from(format!(
+                "{}, {}, {}, {}, {}",
+                status.position,
+                status.characters,
+                status.zoom,
+                status.line_ending,
+                status.encoding
+            ))
+        });
         div()
+            .id("status-bar")
             .debug_selector(|| "status-bar".into())
+            .role(Role::Status)
+            .when_some(label.clone(), |bar, label| bar.aria_label(label))
             .flex_none()
             .h(HEIGHT)
             .px_4()
@@ -306,6 +320,11 @@ impl Render for StatusBar {
                 div()
                     .id("status-count")
                     .debug_selector(|| "status-count".into())
+                    .role(Role::Button)
+                    .when(label.is_some(), |count| {
+                        count.aria_label(SharedString::from(status.characters.clone()))
+                    })
+                    .aria_description("Switches between characters, words and reading time")
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
                         // The click is no reason to stop typing in the note.

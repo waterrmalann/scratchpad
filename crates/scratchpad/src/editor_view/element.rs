@@ -691,9 +691,14 @@ impl Element for EditorElement {
         cx: &mut App,
     ) -> PrepaintState {
         let started = Instant::now();
-        let frame = self
-            .view
-            .update(cx, |view, cx| view.layout_frame(bounds, window, cx));
+        let frame = self.view.update(cx, |view, cx| {
+            let frame = view.layout_frame(bounds, window, cx);
+            // The text a screen reader reads, only while one is connected (ADR 0196).
+            if window.is_a11y_active() {
+                view.update_accessible_text(window);
+            }
+            frame
+        });
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let scrollbar_hitbox = frame.scrollbar.map(|scrollbar| {
             window.insert_hitbox(scrollbar.track, HitboxBehavior::BlockMouseExceptScroll)

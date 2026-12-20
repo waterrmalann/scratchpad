@@ -1,8 +1,9 @@
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Pixels, Subscription,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Pixels, Role,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 
+use crate::a11y::A11yExt;
 use crate::editor_view::{Direction, EditorView};
 use crate::find_bar::{CloseFind, FindBar};
 use crate::go_to_line::{Dismissed, GoToLineBox};
@@ -193,6 +194,8 @@ impl EditorPane {
             div()
                 .id(label)
                 .debug_selector(move || format!("choice:{label}"))
+                .role(Role::Button)
+                .aria_label(label)
                 .flex_none()
                 .px_3()
                 .py(px(3.))
@@ -212,8 +215,14 @@ impl EditorPane {
                 })
                 .child(label)
         });
+        // Read out as soon as it shows (an assertive live region), then its buttons (ADR 0196).
+        let message = SharedString::from(message);
         div()
+            .id(selector)
             .debug_selector(move || selector.into())
+            .role(Role::Alert)
+            .aria_label(message.clone())
+            .a11y_node(|node| node.set_live(gpui::accesskit::Live::Assertive))
             .flex()
             .flex_row()
             .items_center()
@@ -246,7 +255,9 @@ impl Render for EditorPane {
             .then(|| self.find_bar.clone());
         let go_to_line = self.go_to_line_box().cloned();
         div()
+            .id("editor-pane")
             .debug_selector(|| "editor-pane".into())
+            .role(Role::Main)
             .on_action(cx.listener(Self::close_find))
             .flex_1()
             .h_full()

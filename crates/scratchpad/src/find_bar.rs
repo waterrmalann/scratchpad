@@ -11,11 +11,12 @@
 //! matches; this view is the fields, the count and the buttons.
 
 use gpui::{
-    App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, SharedString,
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Role, SharedString,
     Stateful, Subscription, Window, actions, div, prelude::*, px,
 };
 use scratchpad_editor::search::{self, CaseSensitivity, SearchOptions};
 
+use crate::a11y::A11yExt;
 use crate::editor_view::{Direction, EditorView};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{ActiveTheme, Theme, typography};
@@ -405,6 +406,11 @@ pub(crate) fn text_button(
     div()
         .id(id)
         .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(label)
+        .when(!enabled, |button| {
+            button.a11y_node(|node| node.set_disabled())
+        })
         .flex_none()
         .h(px(26.))
         .px_2()
@@ -434,6 +440,9 @@ fn option_button(id: &'static str, label: &'static str, on: bool, theme: &Theme)
     div()
         .id(id)
         .debug_selector(move || id.into())
+        // A toggle button for screen readers; the caller names it (ADR 0196).
+        .role(Role::Button)
+        .aria_toggled(on.into())
         .flex_none()
         .h(px(26.))
         .px(px(6.))
@@ -468,11 +477,12 @@ impl Focusable for FindBar {
 impl Render for FindBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let status = self.status(cx);
+        let status = SharedString::from(self.status(cx));
         let icon_button = |id: &'static str, icon: &'static str| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
+                .role(Role::Button)
                 .flex_none()
                 .size(px(26.))
                 .flex()
@@ -516,37 +526,55 @@ impl Render for FindBar {
                 })
                 .child(
                     div()
+                        .id("find-status")
                         .debug_selector(|| "find-status".into())
+                        // The count is read out as it changes (ADR 0196).
+                        .role(Role::Status)
+                        .when(!status.is_empty(), |count| count.aria_label(status.clone()))
+                        .a11y_node(|node| node.set_live(gpui::accesskit::Live::Polite))
                         .flex_none()
                         .text_xs()
                         .text_color(theme.muted)
-                        .child(SharedString::from(status)),
+                        .child(status),
                 ),
             )
             .child(
-                option_button("find-match-case", "Aa", match_case, &theme).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_match_case(cx)),
-                ),
+                option_button("find-match-case", "Aa", match_case, &theme)
+                    .aria_label("Match case")
+                    .a11y_keys("Alt+C")
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_match_case(cx)),
+                    ),
             )
             .child(
                 option_button("find-regex", ".*", self.regex, &theme)
                     .aria_label("Use regular expression")
+                    .a11y_keys("Alt+R")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_regex(cx))),
             )
             .child(
-                icon_button("find-previous", PREVIOUS_ICON).on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| {
+                icon_button("find-previous", PREVIOUS_ICON)
+                    .aria_label("Previous match")
+                    .a11y_keys("Shift+F3")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.select_match(Direction::Previous, window, cx)
-                    },
-                )),
+                    })),
             )
-            .child(icon_button("find-next", NEXT_ICON).on_click(cx.listener(
-                |this, _: &ClickEvent, window, cx| this.select_match(Direction::Next, window, cx),
-            )))
             .child(
-                icon_button("find-close", CLOSE_ICON).on_click(
-                    cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
-                ),
+                icon_button("find-next", NEXT_ICON)
+                    .aria_label("Next match")
+                    .a11y_keys("F3")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.select_match(Direction::Next, window, cx)
+                    })),
+            )
+            .child(
+                icon_button("find-close", CLOSE_ICON)
+                    .aria_label("Close")
+                    .a11y_keys("Escape")
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.close(window, cx)),
+                    ),
             );
         let replace_row = self.replacing.then(|| {
             div()
@@ -582,6 +610,26 @@ impl Render for FindBar {
         let toggle_replace = div()
             .id("find-toggle-replace")
             .debug_selector(|| "find-toggle-replace".into())
+            .role(Role::Button)
+            .aria_label("Toggle replace")
+            .aria_expanded(self.replacing)
+            .when(window.is_a11y_active(), |button| {
+                // With a state, it is not a plain button to UI Automation: it expands. AccessKit
+                // asks only for the other state, so both toggle.
+                let toggle = || {
+                    let this = cx.entity().downgrade();
+                    move |_: Option<&gpui::accesskit::ActionData>,
+                          window: &mut Window,
+                          cx: &mut App| {
+                        this.update(cx, |this, cx| this.toggle_replace(window, cx))
+                            .ok();
+                    }
+                };
+                button
+                    .on_a11y_action(gpui::accesskit::Action::Expand, toggle())
+                    .on_a11y_action(gpui::accesskit::Action::Collapse, toggle())
+            })
+            .a11y_shortcut(&ReplaceInNote, window)
             .flex_none()
             .w(px(18.))
             .flex()
@@ -608,9 +656,12 @@ impl Render for FindBar {
 
         // Not aligned: the chevron stretches over both rows.
         div()
+            .id("find-bar")
             .key_context(CONTEXT)
             .block_mouse_except_scroll()
             .debug_selector(|| "find-bar".into())
+            .role(Role::Search)
+            .aria_label("Find and replace")
             .on_action(cx.listener(|this, _: &ToggleMatchCase, _, cx| this.toggle_match_case(cx)))
             .on_action(cx.listener(|this, _: &ToggleRegex, _, cx| this.toggle_regex(cx)))
             .on_action(cx.listener(|this, _: &ReplaceAll, _, cx| this.replace(true, cx)))
@@ -636,15 +687,21 @@ impl Render for FindBar {
                     .child(find_row)
                     // Under the query, as in VS Code: why the regular expression does not compile.
                     .children(error.map(|error| {
+                        let message =
+                            SharedString::from(format!("Invalid regular expression: {error}"));
                         div()
+                            .id("find-error")
                             .debug_selector(|| "find-error".into())
+                            // Read out when it appears or changes, without cutting off the
+                            // characters being typed (ADR 0196).
+                            .role(Role::Alert)
+                            .aria_label(message.clone())
+                            .a11y_node(|node| node.set_live(gpui::accesskit::Live::Polite))
                             .max_w(px(260.))
                             .px_2()
                             .text_xs()
                             .text_color(theme.callouts.caution)
-                            .child(SharedString::from(format!(
-                                "Invalid regular expression: {error}"
-                            )))
+                            .child(message)
                     }))
                     .children(replace_row),
             )

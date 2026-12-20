@@ -13,10 +13,11 @@
 
 use gpui::{
     Action, AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
-    MouseDownEvent, Pixels, Stateful, Subscription, WeakFocusHandle, Window, actions, anchored,
-    deferred, div, point, prelude::*, px, relative,
+    MouseDownEvent, Pixels, Role, Stateful, Subscription, WeakFocusHandle, Window, accesskit,
+    actions, anchored, deferred, div, point, prelude::*, px, relative,
 };
 
+use crate::a11y::A11yExt;
 use crate::actions::editor::{
     Copy, Cut, Delete, FoldAll, FoldSection, Paste, Redo, SelectAll, ToggleSourceMode, Undo,
     UnfoldAll, UnfoldSection,
@@ -64,6 +65,8 @@ pub fn key_bindings() -> Vec<KeyBinding> {
 
 const BAR_HEIGHT: Pixels = px(30.);
 const TITLES: [&str; 3] = ["File", "Edit", "View"];
+/// The keys that open each menu, for screen readers.
+const MENU_KEYS: [&str; 3] = ["Alt+F", "Alt+E", "Alt+V"];
 
 /// One line of a menu.
 enum Entry {
@@ -594,6 +597,32 @@ impl MenuBar {
         div()
             .id(title)
             .debug_selector(move || format!("menu:{title}"))
+            .role(Role::MenuItem)
+            .aria_label(title)
+            .aria_expanded(is_open)
+            .a11y_keys(MENU_KEYS[index])
+            .a11y_node(|node| node.set_has_popup(accesskit::HasPopup::Menu))
+            // Opened by the mouse below; a screen reader expands or clicks it instead.
+            .when(window.is_a11y_active(), |title| {
+                let action = |open: Option<bool>| {
+                    let this = cx.entity().downgrade();
+                    move |_: Option<&accesskit::ActionData>, window: &mut Window, cx: &mut App| {
+                        this.update(cx, |this, cx| {
+                            let is_open = this.open.as_ref().is_some_and(|o| o.index == index);
+                            match open.unwrap_or(!is_open) {
+                                true if !is_open => this.open(index, true, window, cx),
+                                false if is_open => this.close(true, window, cx),
+                                _ => {}
+                            }
+                        })
+                        .ok();
+                    }
+                };
+                title
+                    .on_a11y_action(accesskit::Action::Click, action(None))
+                    .on_a11y_action(accesskit::Action::Expand, action(Some(true)))
+                    .on_a11y_action(accesskit::Action::Collapse, action(Some(false)))
+            })
             .relative()
             .h(px(24.))
             .px(px(10.))
@@ -659,7 +688,37 @@ impl MenuBar {
                 return separator(theme).into_any_element();
             };
             let highlighted = open.highlighted == Some(ix);
+            let in_submenu = submenu.is_some_and(|submenu| submenu.highlighted.is_some());
             self.render_item(item, highlighted, check_column, theme, window, cx)
+                // The item a screen reader reads as focused, unless one of its submenu's is.
+                .when(highlighted && !in_submenu, |row| {
+                    row.aria_active_descendant()
+                })
+                .when(item.submenu().is_some(), |row| {
+                    let row = row.aria_expanded(highlighted && submenu.is_some());
+                    if !window.is_a11y_active() {
+                        return row;
+                    }
+                    // A screen reader opens and closes the submenu as Right and Left do.
+                    let (this, other) = (cx.entity().downgrade(), cx.entity().downgrade());
+                    row.on_a11y_action(accesskit::Action::Expand, move |_, _, cx| {
+                        this.update(cx, |this, cx| this.enter_submenu(ix, true, cx))
+                            .ok();
+                    })
+                    .on_a11y_action(
+                        accesskit::Action::Collapse,
+                        move |_, _, cx| {
+                            other
+                                .update(cx, |this, cx| {
+                                    if let Some(open) = &mut this.open {
+                                        open.submenu = None;
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                        },
+                    )
+                })
                 .when(item.enabled, |row| {
                     row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         this.hover_item(ix, *hovered, cx)
@@ -683,14 +742,21 @@ impl MenuBar {
                                 .top(px(-5.))
                                 .left(relative(1.))
                                 .ml(px(2.))
-                                .child(self.render_submenu(ix, entries, state, theme, window, cx)),
+                                .child(self.render_submenu(
+                                    (ix, item.label),
+                                    entries,
+                                    state,
+                                    theme,
+                                    window,
+                                    cx,
+                                )),
                         )
                     },
                 )
                 .into_any_element()
         });
         let rows: Vec<_> = rows.collect();
-        panel("menu", theme)
+        panel("menu", TITLES[open.index], theme)
             .debug_selector(|| "menu-dropdown".into())
             .track_focus(&self.focus_handle)
             .key_context(CONTEXT)
@@ -703,9 +769,10 @@ impl MenuBar {
             .children(rows)
     }
 
+    /// The submenu of the item `parent` (its index and label).
     fn render_submenu(
         &self,
-        parent: usize,
+        (parent, label): (usize, &'static str),
         entries: &[Entry],
         state: &Submenu,
         theme: &Theme,
@@ -719,6 +786,7 @@ impl MenuBar {
             };
             let highlighted = state.highlighted == Some(ix);
             self.render_item(item, highlighted, check_column, theme, window, cx)
+                .when(highlighted, |row| row.aria_active_descendant())
                 .when(item.enabled, |row| {
                     row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         this.hover_submenu_item(ix, *hovered, cx)
@@ -729,7 +797,7 @@ impl MenuBar {
                 })
                 .into_any_element()
         });
-        panel("submenu", theme).children(rows)
+        panel("submenu", label, theme).children(rows)
     }
 
     fn render_item(
@@ -768,7 +836,9 @@ impl Render for MenuBar {
         let theme = cx.theme().clone();
         let below_bar = window.viewport_size().height - BAR_HEIGHT;
         div()
+            .id("menu-bar")
             .debug_selector(|| "menu-bar".into())
+            .role(Role::MenuBar)
             .relative()
             .flex_none()
             .h(BAR_HEIGHT)

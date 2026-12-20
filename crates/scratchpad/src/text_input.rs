@@ -108,6 +108,10 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     selecting: bool,
+    /// What a screen reader calls the field; the placeholder if not set (ADR 0196).
+    accessible_label: Option<SharedString>,
+    /// The text as a screen reader reads it, filled only while one is connected.
+    accessible_text: crate::a11y::SharedTextRuns,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -125,7 +129,14 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             selecting: false,
+            accessible_label: None,
+            accessible_text: Default::default(),
         }
+    }
+
+    /// What a screen reader calls the field, when the placeholder does not say (ADR 0196).
+    pub fn set_accessible_label(&mut self, label: impl Into<SharedString>) {
+        self.accessible_label = Some(label.into());
     }
 
     pub fn text(&self) -> &str {
@@ -508,10 +519,12 @@ impl Focusable for TextInput {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("text-input")
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
+            .map(|field| self.accessible(field, window, cx))
             .w_full()
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
@@ -645,6 +658,14 @@ impl Element for TextElement {
             .min((line.width - visible).max(px(0.)))
             .max(px(0.));
         let left = bounds.left() - scroll_x;
+        if window.is_a11y_active() {
+            input.update_accessible_text(
+                &line,
+                point(left, bounds.top()),
+                bounds.size.height,
+                window,
+            );
+        }
 
         let selection = (!input.selected.is_empty()).then(|| {
             fill(
@@ -716,5 +737,92 @@ impl Element for TextElement {
             input.last_bounds = Some(bounds);
             input.scroll_x = scroll_x;
         });
+    }
+}
+
+// --- Screen readers (ADR 0196) ---
+
+impl TextInput {
+    /// A text field for screen readers, with its text, caret and selection as one text run
+    /// while one is connected.
+    fn accessible(
+        &self,
+        field: gpui::Stateful<gpui::Div>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = self
+            .accessible_label
+            .clone()
+            .unwrap_or_else(|| self.placeholder.clone());
+        let field = field.role(gpui::Role::TextInput).aria_label(label).when(
+            self.accessible_label.is_some() && !self.placeholder.is_empty(),
+            |field| field.aria_placeholder(self.placeholder.clone()),
+        );
+        if !window.is_a11y_active() {
+            return field;
+        }
+        let text = self.accessible_text.clone();
+        let this = cx.entity().downgrade();
+        field
+            .a11y_synthetic_children(move |builder| text.borrow_mut().build(builder))
+            .on_a11y_action(gpui::AccessibleAction::SetTextSelection, {
+                let this = this.clone();
+                move |data, _, cx| {
+                    this.update(cx, |this, cx| this.set_accessible_selection(data, cx))
+                        .ok();
+                }
+            })
+            .on_a11y_action(gpui::AccessibleAction::SetValue, move |data, _, cx| {
+                if let Some(gpui::accesskit::ActionData::Value(value)) = data {
+                    this.update(cx, |this, cx| this.set_text(value, cx)).ok();
+                }
+            })
+    }
+
+    /// The text run of the field as laid out in `line`, drawn from `origin`.
+    fn update_accessible_text(
+        &self,
+        line: &ShapedLine,
+        origin: Point<Pixels>,
+        height: Pixels,
+        window: &Window,
+    ) {
+        let mut text = self.accessible_text.borrow_mut();
+        text.clear();
+        let x_of = |offset: usize| line.x_for_index(offset);
+        let geometry = crate::a11y::LineGeometry {
+            origin,
+            top: px(0.),
+            height,
+            x_of: &x_of,
+            scale: window.scale_factor(),
+        };
+        // The placeholder is laid out while the field is empty; it is not the field's text.
+        let geometry = (!self.text.is_empty()).then_some(&geometry);
+        text.push_line((0, 0), 0, &self.text, false, geometry);
+        let (anchor, head) = if self.reversed {
+            (self.selected.end, self.selected.start)
+        } else {
+            (self.selected.start, self.selected.end)
+        };
+        text.set_selection(anchor, head);
+    }
+
+    fn set_accessible_selection(
+        &mut self,
+        data: Option<&gpui::accesskit::ActionData>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(gpui::accesskit::ActionData::SetTextSelection(selection)) = data else {
+            return;
+        };
+        let Some((anchor, head)) = self.accessible_text.borrow().selection_from(selection) else {
+            return;
+        };
+        self.reversed = head < anchor;
+        self.selected = anchor.min(head)..anchor.max(head);
+        self.marked = None;
+        cx.notify();
     }
 }

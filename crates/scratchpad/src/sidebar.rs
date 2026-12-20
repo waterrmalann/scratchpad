@@ -17,14 +17,16 @@ use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui::{
     AnyElement, App, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, ElementId, Entity,
     EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, ScrollStrategy, SharedString,
+    MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, Role, ScrollStrategy, SharedString,
     Stateful, StyledText, Subscription, UniformListScrollHandle, Window, anchored, deferred, div,
     prelude::*, px, uniform_list,
 };
 use scratchpad_core::{DateGroup, Note, local_date};
 
+use crate::a11y::A11yExt;
 use crate::actions::{
-    DeleteNote, FocusOpenNote, RenameNote, SelectNextNote, SelectPreviousNote, ToggleSidebar,
+    DeleteNote, FocusOpenNote, NewNote, RenameNote, SelectNextNote, SelectPreviousNote,
+    ToggleSidebar,
 };
 use crate::notes::{Notes, NotesEvent, Selection, title_of};
 use crate::text_input::{TextInput, TextInputEvent};
@@ -141,6 +143,9 @@ pub struct Sidebar {
     /// 10,000 notes.
     rows: Rc<[Row]>,
     rows_date: NaiveDate,
+    /// Each note row's position among the notes of the list (headers left out), for screen
+    /// readers ("3 of 12"); worked out only while one is connected.
+    positions: std::cell::RefCell<Option<Rc<[usize]>>>,
     rename: Option<Rename>,
     menu: Option<ContextMenu>,
     delete_prompt: Option<DeletePrompt>,
@@ -151,7 +156,11 @@ impl EventEmitter<SidebarEvent> for Sidebar {}
 
 impl Sidebar {
     pub fn new(notes: Entity<Notes>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new("Search", cx));
+        let search = cx.new(|cx| {
+            let mut search = TextInput::new("Search", cx);
+            search.set_accessible_label("Search notes");
+            search
+        });
         let subscriptions = [
             cx.observe(&notes, |this, notes, cx| {
                 if let Some(prompt) = &mut this.delete_prompt {
@@ -178,6 +187,7 @@ impl Sidebar {
             scroll: UniformListScrollHandle::new(),
             rows: Rc::new([]),
             rows_date: local_date(SystemTime::now()),
+            positions: Default::default(),
             rename: None,
             menu: None,
             delete_prompt: None,
@@ -190,6 +200,31 @@ impl Sidebar {
     fn rebuild_rows(&mut self, cx: &App) {
         self.rows_date = local_date(SystemTime::now());
         self.rows = rows(self.notes.read(cx), self.rows_date).into();
+        self.positions.take();
+    }
+
+    /// The 1-based position of row `ix` among the list's notes, and how many there are.
+    fn position_in_list(&self, ix: usize) -> (usize, usize) {
+        let positions = self
+            .positions
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let mut count = 0;
+                self.rows
+                    .iter()
+                    .map(|row| {
+                        if !matches!(row, Row::Header(_) | Row::PinnedHeader) {
+                            count += 1;
+                        }
+                        count
+                    })
+                    .collect()
+            })
+            .clone();
+        (
+            positions.get(ix).copied().unwrap_or(0),
+            positions.last().copied().unwrap_or(0),
+        )
     }
 
     /// The current width. The integration persists it in the config (PLAN §32).
@@ -377,6 +412,7 @@ impl Sidebar {
         let title = title_of(&path);
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx);
+            input.set_accessible_label("Note title");
             input.set_text(&title, cx);
             input.select_all(cx);
             input
@@ -523,9 +559,29 @@ impl Sidebar {
         }
     }
 
-    fn render_row(&self, row: Row, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        row: Row,
+        ix: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let today = self.rows_date;
+        // For screen readers: the list's options, with their place in it (ADR 0196).
+        let option = |row: Stateful<Div>, label: SharedString, selected: bool| {
+            let row = row
+                .role(Role::ListBoxOption)
+                .aria_label(label)
+                .aria_selected(selected)
+                .when(selected, |row| row.aria_active_descendant());
+            if window.is_a11y_active() {
+                let (position, size) = self.position_in_list(ix);
+                row.aria_position_in_set(position).aria_size_of_set(size)
+            } else {
+                row
+            }
+        };
         match row {
             Row::Header(group) => section_header(group.label(), theme),
             Row::PinnedHeader => section_header("Pinned", theme),
@@ -538,16 +594,17 @@ impl Sidebar {
                     .open_title()
                     .unwrap_or("New Note")
                     .to_owned();
-                list_row(
+                let title = SharedString::from(title);
+                let row = list_row(
                     "draft",
-                    title,
+                    title.clone(),
                     "No additional text",
                     highlight,
                     false,
                     theme,
                 )
-                .debug_selector(|| "note:draft".into())
-                .into_any_element()
+                .debug_selector(|| "note:draft".into());
+                option(row, title, true).into_any_element()
             }
             Row::Note(ix) => {
                 let notes = self.notes.read(cx);
@@ -555,7 +612,7 @@ impl Sidebar {
                     return div().into_any_element();
                 };
                 let (path, title) = (note.path.clone(), note.title.clone());
-                let subtitle = StyledText::new(modified_label(note, today));
+                let subtitle = SharedString::from(modified_label(note, today));
                 // While the open note's title line is edited, its new title shows before the
                 // file is renamed.
                 let shown_title = match (notes.selection(), notes.open_title()) {
@@ -564,16 +621,20 @@ impl Sidebar {
                     }
                     _ => title.clone(),
                 };
-                self.note_row(
-                    ix,
-                    &path,
-                    StyledText::new(shown_title),
-                    subtitle,
-                    window,
-                    cx,
-                )
-                .debug_selector(|| format!("note:{title}"))
-                .into_any_element()
+                let shown_title = SharedString::from(shown_title);
+                let selected = matches!(notes.selection(), Selection::Note(open) if *open == path);
+                let row = self
+                    .note_row(
+                        ix,
+                        &path,
+                        StyledText::new(shown_title.clone()),
+                        StyledText::new(subtitle.clone()),
+                        window,
+                        cx,
+                    )
+                    .debug_selector(|| format!("note:{title}"))
+                    .aria_description(subtitle);
+                option(row, shown_title, selected).into_any_element()
             }
             Row::Hit(ix) => {
                 let notes = self.notes.read(cx);
@@ -590,9 +651,23 @@ impl Sidebar {
                 };
                 let selector = format!("hit:{}", hit.title);
                 let path = hit.path.clone();
-                self.note_row(("hit", ix), &path, title, subtitle, window, cx)
+                let label = SharedString::from(hit.title.clone());
+                let description = window.is_a11y_active().then(|| {
+                    let text = if hit.snippet.is_empty() {
+                        notes
+                            .note(&path)
+                            .map_or(String::new(), |n| modified_label(n, today))
+                    } else {
+                        hit.snippet.clone()
+                    };
+                    SharedString::from(text)
+                });
+                let selected = matches!(notes.selection(), Selection::Note(open) if *open == path);
+                let row = self
+                    .note_row(("hit", ix), &path, title, subtitle, window, cx)
                     .debug_selector(|| selector)
-                    .into_any_element()
+                    .when_some(description, |row, text| row.aria_description(text));
+                option(row, label, selected).into_any_element()
             }
         }
     }
@@ -699,6 +774,8 @@ impl Sidebar {
                     div()
                         .id("search-clear")
                         .debug_selector(|| "search-clear".into())
+                        .role(Role::Button)
+                        .aria_label("Clear search")
                         .flex_none()
                         .size(px(18.))
                         .mr(px(-4.))
@@ -763,16 +840,21 @@ impl Sidebar {
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .into_owned();
+            let (name, folder) = (SharedString::from(name), SharedString::from(folder));
             if open.as_ref() == Some(&path) {
                 return list_row(
                     "open-file",
-                    name,
-                    folder,
+                    name.clone(),
+                    folder.clone(),
                     Some(selection_color),
                     false,
                     &theme,
                 )
                 .debug_selector(|| "open-file".into())
+                .role(Role::ListItem)
+                .aria_label(name)
+                .aria_description(folder)
+                .aria_selected(true)
                 .on_click(
                     cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SidebarEvent::FocusEditor)),
                 )
@@ -780,14 +862,21 @@ impl Sidebar {
             }
             let group = SharedString::from(format!("recent-file-group:{}", path.display()));
             let remove_path = path.clone();
+            let forget_label = window
+                .is_a11y_active()
+                .then(|| SharedString::from(format!("Remove {name} from the list")));
             list_row(
                 ElementId::Name(format!("recent-file:{}", path.display()).into()),
                 name.clone(),
-                folder,
+                folder.clone(),
                 None,
                 false,
                 &theme,
             )
+            .role(Role::ListItem)
+            .aria_label(name.clone())
+            .aria_description(folder)
+            .aria_selected(false)
             .relative()
             .group(group.clone())
             .debug_selector({
@@ -805,6 +894,8 @@ impl Sidebar {
                         format!("forget-file:{}", remove_path.display()).into(),
                     ))
                     .debug_selector(move || format!("forget-file:{name}"))
+                    .role(Role::Button)
+                    .when_some(forget_label, |button, label| button.aria_label(label))
                     .absolute()
                     .top_0()
                     .bottom_0()
@@ -836,6 +927,9 @@ impl Sidebar {
         });
         Some(
             div()
+                .id("files")
+                .role(Role::List)
+                .aria_label("Files")
                 .child(
                     div()
                         .px_5()
@@ -858,6 +952,8 @@ impl Sidebar {
             div()
                 .id(label)
                 .debug_selector(|| format!("menu:{label}"))
+                .role(Role::MenuItem)
+                .aria_label(label)
                 .px_3()
                 .py_1()
                 .rounded_sm()
@@ -871,6 +967,8 @@ impl Sidebar {
         let menu_element = div()
             .id("context-menu")
             .track_focus(&menu.focus)
+            .role(Role::Menu)
+            .aria_label("Note")
             .occlude()
             .min_w(px(170.))
             .p_1()
@@ -935,6 +1033,12 @@ pub fn sidebar_toggle_button(id: &'static str, theme: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(if id == "show-sidebar" {
+            "Show sidebar"
+        } else {
+            "Hide sidebar"
+        })
         .flex_none()
         .size(px(28.))
         .flex()
@@ -957,7 +1061,11 @@ pub fn sidebar_toggle_button(id: &'static str, theme: &Theme) -> Stateful<Div> {
 /// A heading above a section of the list; the space above it separates the sections.
 fn section_header(label: &'static str, theme: &Theme) -> AnyElement {
     div()
+        .id(label)
         .debug_selector(|| format!("group:{label}"))
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(label)
         .h(ROW_HEIGHT)
         .px_5()
         .pb_1()
@@ -1095,7 +1203,10 @@ impl Render for Sidebar {
         let search_focused = self.search.focus_handle(cx).is_focused(window);
 
         div()
+            .id("sidebar")
             .debug_selector(|| "sidebar".into())
+            .role(Role::Navigation)
+            .aria_label("Sidebar")
             .relative()
             // Docked in a window too narrow for this width, it gives way to the note
             // (`MIN_NOTE_WIDTH`); the width is kept for a wider window.
@@ -1123,6 +1234,9 @@ impl Render for Sidebar {
                 div()
                     .id("new-note")
                     .debug_selector(|| "new-note-button".into())
+                    .role(Role::Button)
+                    .aria_label("New Note")
+                    .a11y_shortcut(&NewNote, window)
                     .mx_2()
                     .mt_2()
                     .mb_1()
@@ -1151,6 +1265,9 @@ impl Render for Sidebar {
                 div()
                     .id("note-list")
                     .track_focus(&self.list_focus)
+                    .role(Role::ListBox)
+                    .aria_label("Notes")
+                    .when_some(empty_text, |list, text| list.aria_description(text))
                     .key_context("NoteList")
                     .on_action(cx.listener(Self::select_previous))
                     .on_action(cx.listener(Self::select_next))
@@ -1177,7 +1294,7 @@ impl Render for Sidebar {
                                 rows.len(),
                                 cx.processor(move |this, range: Range<usize>, window, cx| {
                                     range
-                                        .map(|ix| this.render_row(rows[ix], window, cx))
+                                        .map(|ix| this.render_row(rows[ix], ix, window, cx))
                                         .collect::<Vec<_>>()
                                 }),
                             )

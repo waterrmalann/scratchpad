@@ -4,10 +4,11 @@
 //! bound in each menu's own key context.
 
 use gpui::{
-    Action, Div, ElementId, FocusHandle, KeyBinding, SharedString, Stateful, Window, actions, div,
-    prelude::*, px,
+    Action, Div, ElementId, FocusHandle, KeyBinding, Role, SharedString, Stateful, Window,
+    accesskit, actions, div, prelude::*, px,
 };
 
+use crate::a11y::A11yExt;
 use crate::theme::{Theme, typography};
 
 actions!(
@@ -104,9 +105,33 @@ pub fn row(item: Row, highlighted: bool, check_column: bool, theme: &Theme) -> S
             .child(glyph)
     };
     let selector = item.selector;
+    // For screen readers (ADR 0196): a ticked item is a check box; the open menu claims the
+    // highlighted one as focused (`aria_active_descendant`, set by the menu).
+    let role = if item.checked.is_some() {
+        Role::MenuItemCheckBox
+    } else {
+        Role::MenuItem
+    };
     div()
         .id(item.id)
         .debug_selector(move || selector.clone())
+        .role(role)
+        .aria_label(item.label.clone())
+        .when_some(item.checked, |row, checked| {
+            row.aria_toggled(checked.into())
+        })
+        .when_some(item.shortcut.clone(), |row, keys| row.a11y_keys(keys))
+        .when(!item.enabled || item.submenu, |row| {
+            let (disabled, submenu) = (!item.enabled, item.submenu);
+            row.a11y_node(move |node| {
+                if disabled {
+                    node.set_disabled();
+                }
+                if submenu {
+                    node.set_has_popup(accesskit::HasPopup::Menu);
+                }
+            })
+        })
         .relative()
         .flex_none()
         .h(ITEM_HEIGHT)
@@ -160,10 +185,16 @@ pub fn note(text: &'static str, theme: &Theme) -> Div {
         .child(text)
 }
 
-/// The box a menu or submenu is drawn in.
-pub fn panel(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
+/// The box a menu or submenu is drawn in; `label` names it for screen readers.
+pub fn panel(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
     div()
         .id(id.into())
+        .role(Role::Menu)
+        .aria_label(label)
         .occlude()
         .min_w(MENU_MIN_WIDTH)
         .p_1()
@@ -203,8 +234,16 @@ pub fn next_enabled(
 /// Windows writes it. Of several keys, the one with the fewest modifiers, then a character
 /// rather than a named key: Ctrl+Y over Ctrl+Shift+Z, Ctrl+C over Ctrl+Insert.
 pub fn shortcut(action: &dyn Action, target: &FocusHandle, window: &Window) -> Option<String> {
-    window
-        .bindings_for_action_in(action, target)
+    best_shortcut(&window.bindings_for_action_in(action, target))
+}
+
+/// Like [`shortcut`], where the focus is now.
+pub fn shortcut_here(action: &dyn Action, window: &Window) -> Option<String> {
+    best_shortcut(&window.bindings_for_action(action))
+}
+
+fn best_shortcut(bindings: &[KeyBinding]) -> Option<String> {
+    bindings
         .iter()
         .min_by_key(|binding| {
             let keystrokes = binding.keystrokes();

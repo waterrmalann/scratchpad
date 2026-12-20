@@ -30,6 +30,8 @@ test-support = []
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 scratchpad = { path = ".", features = ["test-support"] }
+# Reads GPUI's dump of the accessibility tree (ADR 0196).
+serde_json.workspace = true
 tempfile.workspace = true
 
 # Embeds the icon and version info (build.rs). Chosen over writing `.rc` files by hand because it

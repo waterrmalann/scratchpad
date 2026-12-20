@@ -57,6 +57,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 - **Zoom and wrap** — Text size from 50 % to 400 % (`Ctrl+=`, `Ctrl+-`, `Ctrl`+wheel), word wrap on or off (with a horizontal scrollbar when it is off), a Notepad-style status bar with line, column, character count, zoom, line ending and encoding.
 - **Spelling** — Misspelled words get a wavy underline from Windows' own spell checker. Right-click one for its suggestions, Add to dictionary or Ignore. Windows' autocorrect list applies when a word ends ("teh" becomes "the" as you type; `Ctrl+Z` undoes it). It checks in the first of your Windows languages that has a dictionary. Code, links, web and e-mail addresses, paths and front matter are left alone. Both can be turned off in the View menu.
 - **Themes and narrow windows** — System, Light or Dark. The note list collapses (`Ctrl+\`) and floats over the note in a narrow window.
+- **Screen readers** — Narrator, NVDA and JAWS read the menus, the note list, the note (by line, word and character, with the selection), find and replace, settings, and the notices and messages as they appear. Every button has a name, and commands are read with their shortcuts.
 
 <p>
   <picture>

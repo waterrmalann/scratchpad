@@ -532,7 +532,8 @@ impl EditorView {
         let this = cx.entity().downgrade();
         let rows: Vec<AnyElement> = entries
             .iter()
-            .map(|entry| {
+            .enumerate()
+            .map(|(ix, entry)| {
                 let item = match entry {
                     Entry::Item(item) => item,
                     Entry::Separator => return menu::separator(&theme).into_any_element(),
@@ -542,7 +543,37 @@ impl EditorView {
                 let highlighted = menu.highlighted.as_ref() == Some(&key);
                 let formatting = matches!(item.command, Command::Formatting);
                 let (hover_key, click_key) = (key.clone(), key.clone());
+                let in_submenu = matches!(menu.submenu, Some(Some(_)));
                 self.context_row(item, highlighted, &theme, window)
+                    // The item a screen reader reads as focused, unless one of its submenu's is.
+                    .when(highlighted && !in_submenu, |row| {
+                        row.aria_active_descendant()
+                    })
+                    .when(formatting, |row| {
+                        let row = row.aria_expanded(highlighted && menu.submenu.is_some());
+                        if !window.is_a11y_active() {
+                            return row;
+                        }
+                        // A screen reader opens and closes it as Right and Left do.
+                        let (this, other) = (cx.entity().downgrade(), cx.entity().downgrade());
+                        row.on_a11y_action(gpui::accesskit::Action::Expand, move |_, _, cx| {
+                            this.update(cx, |this, cx| this.enter_context_submenu(ix, true, cx))
+                                .ok();
+                        })
+                        .on_a11y_action(
+                            gpui::accesskit::Action::Collapse,
+                            move |_, _, cx| {
+                                other
+                                    .update(cx, |this, cx| {
+                                        if let Some(menu) = &mut this.context_menu {
+                                            menu.submenu = None;
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                            },
+                        )
+                    })
                     .when(item.enabled, |row| {
                         row.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                             this.hover_context_item(&hover_key, *hovered, cx)
@@ -577,7 +608,7 @@ impl EditorView {
                     .into_any_element()
             })
             .collect();
-        let panel = menu::panel("context-menu", &theme)
+        let panel = menu::panel("context-menu", "Context", &theme)
             .debug_selector(|| "context-menu".into())
             .track_focus(&menu.focus)
             .key_context(CONTEXT_MENU_CONTEXT)
@@ -650,6 +681,7 @@ impl EditorView {
                 };
                 let row = self
                     .context_row(item, highlighted == Some(ix), theme, window)
+                    .when(highlighted == Some(ix), |row| row.aria_active_descendant())
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         this.hover_context_submenu_item(ix, *hovered, cx)
                     }))
@@ -662,7 +694,7 @@ impl EditorView {
                 Some(row.into_any_element())
             })
             .collect();
-        menu::panel("context-submenu", theme)
+        menu::panel("context-submenu", "Formatting", theme)
             .debug_selector(|| "context-submenu".into())
             .child(measure(this, |menu, bounds| {
                 menu.submenu_width = Some(bounds.size.width)

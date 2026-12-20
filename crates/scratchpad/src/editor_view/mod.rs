@@ -13,6 +13,7 @@ mod geometry;
 mod images;
 mod layout_cache;
 mod line_layout;
+mod screen_reader;
 mod scroll;
 mod spell;
 mod table;
@@ -23,9 +24,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    SharedString, Subscription, Task, UTF16Selection, Window, div, font, prelude::*, px,
+    AccessibleAction, App, Bounds, ClipboardItem, Context, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Role,
+    ScrollDelta, ScrollEvent, SharedString, Subscription, Task, UTF16Selection, Window, div, font,
+    prelude::*, px,
 };
 use scratchpad_core::PageIndex;
 use scratchpad_editor::markdown::{MarkdownOptions, MarkdownState};
@@ -177,6 +179,9 @@ pub struct EditorView {
     /// The images painted in the last frame, in window coordinates, with their files.
     #[cfg(feature = "test-support")]
     painted_images: Vec<(Bounds<Pixels>, PathBuf)>,
+    /// The text around the viewport as a screen reader reads it, filled only while one is
+    /// connected (ADR 0196).
+    accessible_text: crate::a11y::SharedTextRuns,
 }
 
 /// How the next layout brings the cursor into view.
@@ -284,6 +289,7 @@ impl EditorView {
             images_loaded: false,
             #[cfg(feature = "test-support")]
             painted_images: Vec::new(),
+            accessible_text: Default::default(),
         }
     }
 
@@ -1400,8 +1406,28 @@ impl Render for EditorView {
         // The context menu is beside the text, not inside it: while it has the focus, the note's
         // keys (Delete, Tab, Ctrl+V) do not reach the note.
         let editor = div()
+            .id("note-editor")
             .key_context("Editor")
             .track_focus(&self.focus_handle)
+            // A multiline text field for screen readers, its text the lines around the view
+            // (ADR 0196); the runs and the actions only while one is connected.
+            .role(Role::MultilineTextInput)
+            .aria_label("Note")
+            .when(window.is_a11y_active(), |editor| {
+                let text = self.accessible_text.clone();
+                let read_only = self.read_only;
+                editor
+                    .a11y_synthetic_children(move |builder| {
+                        Self::build_accessible_node(read_only, &mut text.borrow_mut(), builder)
+                    })
+                    .on_a11y_action(AccessibleAction::SetTextSelection, {
+                        let this = cx.entity().downgrade();
+                        move |data, _, cx| {
+                            this.update(cx, |this, cx| this.set_accessible_selection(data, cx))
+                                .ok();
+                        }
+                    })
+            })
             .size_full()
             .on_action(
                 cx.listener(|this, _: &MoveLeft, _, cx| this.motion(Motion::Left, false, cx)),

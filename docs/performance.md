@@ -169,6 +169,17 @@ Wrapping by UAX #14 and cursor motion by UAX #29 (ICU4X), release, 2026-12-20, b
 | Down from the end of a 1 MB line of ASCII / of flags | 61 / 16.6 ms | 30 / 23.0 ms |
 | Ctrl+Left across a 1 MB word of ASCII / of flags | 24 / 10.0 ms | 13 / 9.8 ms |
 
+## Screen readers (ADR 0196)
+
+Nothing new runs unless a screen reader (any UI Automation client) is connected. With one, a 10 MB
+note (169,000 lines) at line 80,000, 200 keystrokes, frame included, test build at opt-level 2,
+2026-12-20, five runs: 0.9-1.1 ms per keystroke without a screen reader, 2.2-2.8 ms with one. Of
+that, gathering the note's exposed text (112 runs, 7 KB: the lines on screen and up to 40 on each
+side) takes 0.50 ms p50 (0.56-0.59 ms p90) and adding it to the tree 0.03 ms; the rest is GPUI building and AccessKit diffing
+the window's tree. Run `cargo test -p scratchpad --test accessibility -- --ignored --nocapture`
+(with `CARGO_PROFILE_DEV_OPT_LEVEL=2`) to print the times.
+
+## Binary
 
 `target/release/scratchpad.exe` is 8.0 MB (icon and version resource ~12 KB); the MSI is ~2.9 MB
 (release 1.0.0, measured 2026-11-11). The highlights, math and emoji shortcodes of ADR 0190 add
@@ -181,4 +192,6 @@ and grapheme tables replace `unicode-segmentation` in our code and the hand-writ
 images shown inline (ADR 0198) add 1.07 MB (11,207,680 → 12,275,200 bytes, 2026-12-20): the image
 decoders GPUI already depended on, no longer dropped by the linker. Regular expressions in find and
 replace (ADR 0197) add 34 KB (11,207,680 → 11,242,496 bytes measured without ADR 0198, 2026-12-20):
-they use the engine GPUI already links.
+they use the engine GPUI already links. Screen-reader support (ADR 0196) adds 86.5 KB (12,308,480 →
+12,397,056 bytes, both on b98e6cf, 2026-12-20): our roles, labels and text runs; AccessKit was
+already linked.
