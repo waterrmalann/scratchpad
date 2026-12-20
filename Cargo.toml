@@ -43,6 +43,10 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "std", "tracing-log"] }
 trash = "5"
+# Decoders for the images shown inline (ADR 0198), already in the tree through GPUI. Each format's
+# decoder is called by name so the linker keeps only these; GPUI's `Image::to_image_data` reaches all
+# of them.
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 # Unicode segmentation (ADR 0199), already in the tree through GPUI with these features: rule-based
 # data only, no dictionaries or LSTM models for complex scripts.
 icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }

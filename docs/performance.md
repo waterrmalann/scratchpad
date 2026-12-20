@@ -190,7 +190,10 @@ GPUI's own growth (~0.25 MB); the breakdown is in ADR 0195. The MSI was not re-m
 segmentation from ICU4X (ADR 0199) changed it by -5.5 KB (11,207,680 -> 11,202,048 bytes): its word
 and grapheme tables replace `unicode-segmentation` in our code and the hand-written wrapping rules. Local
 images shown inline (ADR 0198) add 1.07 MB (11,207,680 → 12,275,200 bytes, 2026-12-20): the image
-decoders GPUI already depended on, no longer dropped by the linker. Regular expressions in find and
+decoders GPUI already depended on, no longer dropped by the linker. Decoding only PNG, JPEG, GIF,
+WebP, BMP and ICO, each by its own decoder rather than through GPUI's `Image::to_image_data` (which
+links every format the `image` crate is built with), takes 296 KB of that back (12,397,056 →
+12,093,952 bytes, 2026-12-20). Regular expressions in find and
 replace (ADR 0197) add 34 KB (11,207,680 → 11,242,496 bytes measured without ADR 0198, 2026-12-20):
 they use the engine GPUI already links. Screen-reader support (ADR 0196) adds 86.5 KB (12,308,480 →
 12,397,056 bytes, both on b98e6cf, 2026-12-20): our roles, labels and text runs; AccessKit was

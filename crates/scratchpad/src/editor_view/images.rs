@@ -22,8 +22,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui::{
-    Bounds, Corners, Image, ImageFormat, Pixels, Point, RenderImage, SMOOTH_SVG_SCALE_FACTOR, Size,
-    SvgRenderer, Window, point, px, size,
+    Bounds, Corners, Pixels, Point, RenderImage, SMOOTH_SVG_SCALE_FACTOR, Size, SvgRenderer,
+    Window, point, px, size,
 };
 use scratchpad_editor::markdown::{DecorationKind, MarkdownState, MarkerKind, StyledLine};
 use scratchpad_editor::{Buffer, ByteOffset, Selection};
@@ -183,28 +183,37 @@ pub(crate) struct Decoded {
     density: Option<f32>,
 }
 
-/// Reads and decodes the image at `path`: a bitmap by its content (PNG, JPEG, GIF, WebP, BMP, TIFF
-/// or ICO; an animated one keeps its first frame on screen), an SVG by its extension, rendered at
-/// `scale` pixels per logical pixel. Blocks on the disk: run it off the UI thread.
+/// Reads and decodes the image at `path`: a bitmap by its content (see [`decode_bytes`]), an SVG by
+/// its extension, rendered at `scale` pixels per logical pixel. Blocks on the disk: run it off the UI
+/// thread.
 pub(crate) fn decode(path: &Path, svg: &SvgRenderer, scale: f32) -> (Stamp, Option<Decoded>) {
     let stamp = stamp(path);
     let readable = stamp.is_some_and(|(_, len)| len <= MAX_FILE_BYTES);
     let Some(bytes) = readable.then(|| fs::read(path).ok()).flatten() else {
         return (stamp, None);
     };
-    let decoded = match bitmap_format(&bytes) {
-        Some(format) => Image::from_bytes(format, bytes)
-            .to_image_data(svg.clone())
-            .ok()
-            .map(|image| Decoded {
-                image,
-                density: None,
-            }),
-        None if is_svg(path) => {
+    (stamp, decode_bytes(&bytes, is_svg(path), svg, scale))
+}
+
+/// Decodes an image file's `bytes`: a bitmap by its signature (PNG, JPEG, GIF, WebP, BMP or ICO; an
+/// animated one shows its first frame), else an SVG if `svg_allowed`, rendered at `scale` pixels per
+/// logical pixel. Other formats (TIFF, PNM, TGA, ...) are not decoded.
+pub(crate) fn decode_bytes(
+    bytes: &[u8],
+    svg_allowed: bool,
+    svg: &SvgRenderer,
+    scale: f32,
+) -> Option<Decoded> {
+    let decoded = match bitmap_format(bytes) {
+        Some(format) => decode_bitmap(bytes, format).map(|image| Decoded {
+            image: Arc::new(image),
+            density: None,
+        }),
+        None if svg_allowed => {
             let scale = if scale > 0. { scale } else { 1. };
             // GPUI renders at twice the scale asked for, to smooth the edges when it scales down;
             // asking for half gives the display's pixels.
-            svg.render_single_frame(&bytes, scale / SMOOTH_SVG_SCALE_FACTOR)
+            svg.render_single_frame(bytes, scale / SMOOTH_SVG_SCALE_FACTOR)
                 .ok()
                 .map(|image| Decoded {
                     image,
@@ -216,7 +225,7 @@ pub(crate) fn decode(path: &Path, svg: &SvgRenderer, scale: f32) -> (Stamp, Opti
     if decoded.is_none() {
         tracing::info!("an image could not be decoded");
     }
-    (stamp, decoded.filter(|decoded| !is_empty(&decoded.image)))
+    decoded.filter(|decoded| !is_empty(&decoded.image))
 }
 
 fn is_svg(path: &Path) -> bool {
@@ -229,26 +238,85 @@ fn is_empty(image: &RenderImage) -> bool {
     pixels.width.0 <= 0 || pixels.height.0 <= 0
 }
 
-/// The bitmap format `bytes` start with, from its signature.
-fn bitmap_format(bytes: &[u8]) -> Option<ImageFormat> {
+/// The bitmap formats decoded. Each is decoded by its own decoder, named here, so the linker keeps
+/// only these: the `image` crate's generic paths (`ImageReader`, GPUI's `Image::to_image_data`)
+/// reach every format it was built with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bitmap {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Bmp,
+    Ico,
+}
+
+/// The bitmap format `bytes` start with, from its signature; `None` for anything else, including
+/// formats not decoded (TIFF, PNM, ...).
+fn bitmap_format(bytes: &[u8]) -> Option<Bitmap> {
     let starts = |signature: &[u8]| bytes.starts_with(signature);
     Some(if starts(b"\x89PNG\r\n\x1a\n") {
-        ImageFormat::Png
+        Bitmap::Png
     } else if starts(b"\xff\xd8\xff") {
-        ImageFormat::Jpeg
+        Bitmap::Jpeg
     } else if starts(b"GIF87a") || starts(b"GIF89a") {
-        ImageFormat::Gif
+        Bitmap::Gif
     } else if starts(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        ImageFormat::Webp
+        Bitmap::Webp
     } else if starts(b"BM") {
-        ImageFormat::Bmp
-    } else if starts(b"II*\0") || starts(b"MM\0*") {
-        ImageFormat::Tiff
+        Bitmap::Bmp
     } else if starts(b"\0\0\x01\0") {
-        ImageFormat::Ico
+        Bitmap::Ico
     } else {
         return None;
     })
+}
+
+/// Larger images are not decoded: 64 megapixels are 256 MB decoded, the whole memory budget.
+const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+
+/// Decodes a bitmap of `format` to its first frame, turned as its EXIF orientation says, in the BGRA
+/// order GPUI draws.
+fn decode_bitmap(bytes: &[u8], format: Bitmap) -> Option<RenderImage> {
+    use image::codecs::{bmp, gif, ico, jpeg, png, webp};
+    let reader = std::io::Cursor::new(bytes);
+    let frame = match format {
+        Bitmap::Png => png::PngDecoder::new(reader).and_then(first_frame),
+        Bitmap::Jpeg => jpeg::JpegDecoder::new(reader).and_then(first_frame),
+        Bitmap::Gif => gif::GifDecoder::new(reader).and_then(first_frame),
+        Bitmap::Webp => webp::WebPDecoder::new(reader).and_then(|mut decoder| {
+            // An animation's first frame on a transparent background.
+            if decoder.has_animation() {
+                decoder.set_background_color(image::Rgba([0, 0, 0, 0]))?;
+            }
+            first_frame(decoder)
+        }),
+        Bitmap::Bmp => bmp::BmpDecoder::new(reader).and_then(first_frame),
+        Bitmap::Ico => ico::IcoDecoder::new(reader).and_then(first_frame),
+    };
+    frame
+        .map(|frame| RenderImage::new([frame]))
+        .inspect_err(|error| tracing::debug!(%error, "decoding an image"))
+        .ok()
+}
+
+fn first_frame(mut decoder: impl image::ImageDecoder) -> image::ImageResult<image::Frame> {
+    use image::error::{LimitError, LimitErrorKind};
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(image::ImageError::Limits(LimitError::from_kind(
+            LimitErrorKind::DimensionError,
+        )));
+    }
+    decoder.set_limits(image::Limits::default())?;
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let mut pixels = image.into_rgba8();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Ok(image::Frame::new(pixels))
 }
 
 // --- The store ---
@@ -818,19 +886,77 @@ mod tests {
 
     #[test]
     fn bitmaps_are_told_by_their_signature() {
-        assert_eq!(
-            bitmap_format(b"\x89PNG\r\n\x1a\nrest"),
-            Some(ImageFormat::Png)
-        );
-        assert_eq!(bitmap_format(b"\xff\xd8\xff\xe0"), Some(ImageFormat::Jpeg));
-        assert_eq!(bitmap_format(b"GIF89a.."), Some(ImageFormat::Gif));
-        assert_eq!(
-            bitmap_format(b"RIFF\0\0\0\0WEBPVP8 "),
-            Some(ImageFormat::Webp)
-        );
-        assert_eq!(bitmap_format(b"BM...."), Some(ImageFormat::Bmp));
+        assert_eq!(bitmap_format(b"\x89PNG\r\n\x1a\nrest"), Some(Bitmap::Png));
+        assert_eq!(bitmap_format(b"\xff\xd8\xff\xe0"), Some(Bitmap::Jpeg));
+        assert_eq!(bitmap_format(b"GIF89a.."), Some(Bitmap::Gif));
+        assert_eq!(bitmap_format(b"RIFF\0\0\0\0WEBPVP8 "), Some(Bitmap::Webp));
+        assert_eq!(bitmap_format(b"BM...."), Some(Bitmap::Bmp));
+        assert_eq!(bitmap_format(b"\0\0\x01\0\x01\0"), Some(Bitmap::Ico));
         assert_eq!(bitmap_format(b"<svg xmlns="), None);
         assert_eq!(bitmap_format(b""), None);
+        // Formats no longer decoded are not bitmaps: they stay links.
+        assert_eq!(bitmap_format(b"II*\0...."), None, "TIFF");
+        assert_eq!(bitmap_format(b"MM\0*...."), None, "TIFF");
+        assert_eq!(bitmap_format(b"P6\n1 1\n255\n"), None, "PNM");
+        assert_eq!(bitmap_format(b"qoif...."), None, "QOI");
+        assert_eq!(bitmap_format(b"#?RADIANCE\n"), None, "HDR");
+    }
+
+    #[test]
+    fn bitmaps_decode_to_their_first_frame_in_bgra() {
+        // A 2x1 PNG, red then blue, opaque.
+        let png = encode_png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]);
+        let image = decode_bitmap(&png, Bitmap::Png).expect("decodes");
+        assert_eq!(image.frame_count(), 1);
+        assert_eq!(image.size(0), size(2.into(), 1.into()));
+        assert_eq!(
+            image.as_bytes(0),
+            Some(&[0, 0, 255, 255, 255, 0, 0, 255][..])
+        );
+        // Truncated or mislabelled bytes do not decode.
+        assert!(decode_bitmap(&png[..png.len() / 2], Bitmap::Png).is_none());
+        assert!(decode_bitmap(&png, Bitmap::Jpeg).is_none());
+    }
+
+    #[test]
+    fn huge_images_are_not_decoded() {
+        // A PNG header claiming 10,000 x 10,000 pixels (100 megapixels) is refused before any
+        // pixels are allocated.
+        let mut png = encode_png(1, 1, &[0, 0, 0, 0]);
+        png[16..20].copy_from_slice(&10_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&10_000u32.to_be_bytes());
+        let crc = crc32(&png[12..29]);
+        png[29..33].copy_from_slice(&crc.to_be_bytes());
+        let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&png[..]));
+        assert_eq!(
+            image::ImageDecoder::dimensions(&decoder.expect("the header reads")),
+            (10_000, 10_000)
+        );
+        assert!(decode_bitmap(&png, Bitmap::Png).is_none());
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+        use image::ImageEncoder;
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
+            .expect("encodes");
+        bytes
     }
 
     fn natural(width: f32, height: f32) -> Size<Pixels> {

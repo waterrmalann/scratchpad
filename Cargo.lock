@@ -4893,6 +4893,7 @@ dependencies = [
  "dirs 7.0.0",
  "gpui",
  "gpui_platform",
+ "image",
  "scratchpad",
  "scratchpad-core",
  "scratchpad-editor",

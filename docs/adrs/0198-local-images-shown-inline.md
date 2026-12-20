@@ -5,8 +5,8 @@ Status: Accepted; amends ADR 0185
 ## Context
 ADR 0185 styled `![alt](src)` as a link and left it at that: nothing fetched, decoded or shown.
 Notes often hold screenshots and diagrams kept next to them, and Obsidian and VS Code's preview show
-them. GPUI 0.3 depends on the image decoders (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO through the
-`image` crate) and an SVG renderer (`resvg`) and compiles them in (ADR 0195), but the linker dropped
+them. GPUI 0.3 depends on the image decoders (PNG, JPEG, GIF, WebP, BMP, TIFF, ICO and more through
+the `image` crate) and an SVG renderer (`resvg`) and compiles them in (ADR 0195), but the linker dropped
 the decoders while nothing called them. The editor view lays out its own lines (ADR 0030, 0071): an image has to become part
 of a line's height for scrolling, folding, hit testing and the caret to keep working, and typing in a
 10 MB note must stay within a frame (PLAN rule 8).
@@ -19,8 +19,8 @@ of a line's height for scrolling, folding, hit testing and the caret to keep wor
   `%XX` escapes decoded (kept as typed if they do not decode to UTF-8). Any other scheme (`http`,
   `https`, `data`, ...) is never fetched: the image stays a link, as before. So does a file without an
   image extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `bmp`, `tif`, `tiff`, `ico`, `svg`), over
-  64 MB, missing, or that does not decode; those that name an image file are drawn as a dashed link,
-  like a wikilink to a missing page (ADR 0188). As CommonMark says, a backslash before punctuation is
+  64 MB, missing, or that does not decode (a TIFF among them: see Loading); those that name an image
+  file are drawn as a dashed link, like a wikilink to a missing page (ADR 0188). As CommonMark says, a backslash before punctuation is
   an escape, so `C:\.hidden\a.png` must be written with `/` or `\\`.
 - **Where it shows.** Only in live preview: not in source mode (Ctrl+/), plain text files, table rows
   or code. An image whose line holds nothing else to show (whitespace, and the line's quote markers,
@@ -47,16 +47,23 @@ of a line's height for scrolling, folding, hit testing and the caret to keep wor
   the images' height. Without images, a line's key has an empty list and nothing else changes.
 - **Loading.** Images are looked up while lines' keys are built, which happens only for the lines
   laid out (the visible ones and four on each side), so a long note decodes only what is near the
-  viewport. An image not seen before is read and decoded on the background executor
-  (`gpui::Image::to_image_data`, or `SvgRenderer::render_single_frame` for an SVG, at half the
-  display's scale since GPUI renders at twice the scale it is given); until then its line shows it
-  as a link. When it is decoded every line's key is checked again. The line at the top of the
+  viewport. An image not seen before is read and decoded on the background executor; until then
+  its line shows it as a link. A bitmap's format is told by its first bytes, not its extension, and
+  only PNG, JPEG, GIF, WebP, BMP and ICO are decoded, each by its own decoder in the `image` crate
+  (`PngDecoder`, `JpegDecoder`, ...), to its first frame, turned as its EXIF orientation says. GPUI's
+  `Image::to_image_data` would do the same through `ImageReader`, whose match on the format links
+  every decoder the `image` crate is built with (GPUI turns on TIFF, OpenEXR, HDR, DDS, farbfeld,
+  PNM, QOI, TGA and AVIF too); calling the six by name lets the linker drop the rest. Other formats
+  (TIFF, PNM, TGA, QOI, OpenEXR, HDR, DDS, AVIF...) stay links, like a file that does not decode. An
+  image of more than 64 megapixels is refused before its pixels are allocated. An SVG is rendered
+  by `SvgRenderer::render_single_frame`, at half the display's scale since GPUI renders at twice the
+  scale it is given. When it is decoded every line's key is checked again. The line at the top of the
   viewport, if scrolled partly out of view, grows upwards: the text under it stays where it is, as
   when a browser anchors its scroll position. Lines lower down push the text below them down.
 - **Memory.** `ImageStore` keeps decoded images by path, with the frame each was last shown in.
   Beyond 256 MB of decoded pixels, images not shown in the current frame are dropped, least recently
-  shown first, and asked GPUI to drop from its texture atlas. An animated GIF keeps all its frames
-  decoded but shows its first.
+  shown first, and asked GPUI to drop from its texture atlas. Only the first frame of an animated
+  GIF or WebP is decoded and shown.
 - **Changes on disk.** When the window becomes active, the files of the images loaded or found
   missing are checked off the UI thread (modification time and length) and those changed, created
   or deleted are loaded again; the old picture shows until the new one is decoded. The notes folder's
@@ -68,7 +75,8 @@ of a line's height for scrolling, folding, hit testing and the caret to keep wor
   (`App::open_with_system`), if it exists. Windows picks the app by extension, so an image extension
   can never start a program; any other file, and any other scheme than http, https and mailto, is
   still not opened (ADR 0185).
-- **Tests.** Path resolution, size fitting and format sniffing are unit tests
+- **Tests.** Path resolution, size fitting, format sniffing (including the formats no longer
+  decoded) and decoding a PNG to BGRA, a truncated one and one too large, are unit tests
   (`editor_view::images`). `tests/images.rs` writes real PNG and SVG files to a temp folder and checks
   through the app what is drawn (`EditorView::painted_images`, a test seam: GPUI's debug selectors are
   only for its own elements): relative, absolute and file URL paths, the source under the cursor,
@@ -84,10 +92,14 @@ of a line's height for scrolling, folding, hit testing and the caret to keep wor
   1.5-1.8 / 4.8-6.5 ms, at the start 2.7-3.7 / 4.3-4.9 ms; on the commit before, with the same note,
   1.3-1.4 / 5.1-5.3 ms and 2.8-3.2 / 5.2-5.4 ms. The same note with links instead of images varied
   as much between runs (1.3-1.9 ms p50 at the end), so no change stands out from the noise.
-- The release executable grows by 1.07 MB (11,207,680 -> 12,275,200 bytes, 2026-12-20). Most of it
-  should be the decoders GPUI's `Image::to_image_data` reaches, for every format it knows whichever
-  is asked for; no linker map was made to attribute it. Decoding through the `image` crate directly,
-  for fewer formats, could take some of it back.
+- The release executable grew by 1.07 MB (11,207,680 -> 12,275,200 bytes, 2026-12-20) while images
+  were decoded through GPUI's `Image::to_image_data`, which reaches every format's decoder
+  whichever is asked for. Calling the six decoders by name took 303,104 bytes (296 KB) of it back
+  (12,397,056 -> 12,093,952 bytes, fat LTO, both on 679283a with screen-reader support,
+  2026-12-20) and dropped TIFF, which GPUI's path decoded. The remaining ~0.8 MB is the six decoders
+  (`png`, `zune-jpeg`, `gif`, `image-webp`, the BMP and ICO code), the `image` crate's pixel
+  conversions and our code; no linker map was made to split it further. The SVG renderer was
+  already linked for GPUI's icons.
 - Not shown: reference images (`![a][ref]`, plain text since ADR 0040), Obsidian's `![[image.png]]`
   embeds (text, ADR 0188), images whose text spans two lines, and images in table cells. Images are
   not part of the selection highlight, and do not sit side by side.
