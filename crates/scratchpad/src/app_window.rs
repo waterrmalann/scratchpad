@@ -227,10 +227,13 @@ impl AppWindow {
                     window.focus(&this.editor_pane.focus_handle(cx), cx)
                 })
             }),
-            // Another program may have changed the pages of a file's folder, which is not watched.
+            // Another program may have changed the pages of a file's folder, which is not watched,
+            // or the note's images (ADR 0198).
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.update_pages(true, cx);
+                    let editor = this.editor_pane.read(cx).editor().clone();
+                    editor.update(cx, |editor, cx| editor.check_images(cx));
                 }
             }),
             cx.subscribe(&editor, |this, _, OpenPage(page), cx| {
@@ -238,6 +241,7 @@ impl AppWindow {
             }),
             cx.observe_in(&notes, window, |this, notes, window, cx| {
                 this.update_pages(false, cx);
+                this.update_document_dir(cx);
                 this.remember_pins(cx);
                 let selection = notes.read(cx).selection().clone();
                 this.show_file_name(&selection, window);
@@ -377,6 +381,19 @@ impl AppWindow {
             }
             Err(error) => tracing::warn!(%error, "not resolving wikilinks"),
         }));
+    }
+
+    /// Tells the editor the folder of the open document, which images with a relative path are
+    /// found in (ADR 0198): a note's or file's own folder, or the notes folder for a new note.
+    fn update_document_dir(&mut self, cx: &mut Context<Self>) {
+        let notes = self.notes.read(cx);
+        let dir = match notes.selection() {
+            Selection::Note(path) | Selection::File(path) => path.parent().map(Path::to_path_buf),
+            Selection::Draft(_) => Some(notes.location().dir.clone()),
+            Selection::None => None,
+        };
+        let editor = self.editor_pane.read(cx).editor().clone();
+        editor.update(cx, |editor, cx| editor.set_document_dir(dir, cx));
     }
 
     /// Ctrl+click on a wikilink: opens the page in the folder of the open document as choosing

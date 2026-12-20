@@ -158,6 +158,11 @@ impl LayoutCache {
         }
     }
 
+    /// The height of `line` as last laid out, whether or not its layout is still current.
+    pub fn cached_height(&self, line: usize) -> Option<gpui::Pixels> {
+        self.lines.get(&line).map(|entry| entry.layout.height())
+    }
+
     pub fn len(&self) -> usize {
         self.lines.len()
     }

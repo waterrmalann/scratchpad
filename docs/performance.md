@@ -160,4 +160,6 @@ highlights, math and shortcodes parses in 30.4 ms and 50 such lines style in 95 
 113 KB (8,490,496 → 8,606,208 bytes): the shortcode table and the new code. GPUI 0.3 (ADR 0195)
 takes the executable from 8.8 to 11.2 MB (2026-12-16): regular expressions in GPUI's SVG renderer
 (~0.55 MB), `usvg`'s new text shaper (~0.5 MB), `jiff` (~0.25 MB), accessibility (~0.2 MB) and
-GPUI's own growth (~0.25 MB); the breakdown is in ADR 0195. The MSI was not re-measured.
+GPUI's own growth (~0.25 MB); the breakdown is in ADR 0195. The MSI was not re-measured. Local
+images shown inline (ADR 0198) add 1.07 MB (11,207,680 → 12,275,200 bytes, 2026-12-20): the image
+decoders GPUI already depended on, no longer dropped by the linker.

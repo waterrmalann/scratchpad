@@ -18,7 +18,8 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 - **Live preview** — Headings, bold, italic, strikethrough, inline code, code blocks, quotes, lists, task boxes, rules and links are drawn as you type. The Markdown markers show only where the cursor is. `Ctrl+/` shows all of them.
 - **Folding** — Hover a heading and click the chevron left of it to fold its section down to the heading line; click again, or the `…` after it, to unfold. `Ctrl+Shift+[` folds the section the cursor is in and `Ctrl+Shift+]` unfolds it; View > Folding also folds or unfolds every section. Moving into a folded section with search, Go to or undo opens it.
 - **Tables** — GitHub tables are drawn as an aligned grid, with a bold header, column lines and left, centre or right alignment from the `:--:` row. While the cursor is in a table it is shown as typed, to edit; the text is never padded or rewritten. Tables over 500 lines, and grids wider than the window while word wrap is on, stay as typed.
-- **Links** — `Ctrl`+click opens a link. Bare web and e-mail addresses (`https://…`, `www.…`, `name@example.com`) are links too, with nothing added to the text. Images (`![alt](src)`) look and open like links; nothing is downloaded or shown.
+- **Links** — `Ctrl`+click opens a link. Bare web and e-mail addresses (`https://…`, `www.…`, `name@example.com`) are links too, with nothing added to the text.
+- **Images** — `![alt](picture.png)` shows the picture in the note, for files next to the note, in a folder under it, at an absolute path (`C:\…`) or a `file:` URL. It takes the place of its line until the cursor is on it, and is scaled down to fit (never up). PNG, JPEG, GIF, WebP, BMP, TIFF, ICO and SVG. Nothing is downloaded: web images stay links, and a missing file is a dashed link. `Ctrl`+click opens the picture in your image viewer.
 - **Wikilinks** — `[[Page]]`, `[[Page|label]]` and `[[Page#Heading]]` link to another note in the same folder, found by name ignoring case (`.md` first, then `.txt`). `Ctrl`+click opens it, or creates it if it does not exist yet; links to missing pages are dimmed with a dashed underline.
 - **Callouts** — GitHub alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) get a coloured bar and a label in place of the tag.
 - **Highlights, emoji and math** — `==text==` gets a highlighter's background. `:smile:`, `:+1:` and GitHub's other shortcodes show as their emoji (the text stays as typed, and shows again under the cursor). Math (`$x^2$`, `$$\sum_i i$$`) is set apart in a math font and colour, without typesetting.
@@ -96,7 +97,7 @@ The usual Windows editing keys work as in Notepad: arrows, Home/End, Ctrl+arrows
 | Ctrl+Shift+[, Ctrl+Shift+] | Fold the section the cursor is in, unfold it |
 | Ctrl+= / Ctrl+-, Ctrl+wheel | Make the note's text larger / smaller (50% to 400%) |
 | Ctrl+0 | Normal text size |
-| Ctrl+click | Open a link or a wikilink's page |
+| Ctrl+click | Open a link, a wikilink's page or an image (in your image viewer) |
 | Right-click a note | Pin or unpin, rename, delete, show in folder |
 | Right-click in the note, Shift+F10, Menu key | Undo, cut, copy, paste, delete, select all and formatting; on an underlined word, its spelling suggestions, add to dictionary and ignore first |
 | Up/Down, Enter, F2, Delete | In the note list: open the previous/next note, go to the note, rename, delete (asks first) |

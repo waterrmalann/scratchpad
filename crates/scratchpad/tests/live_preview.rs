@@ -806,7 +806,8 @@ fn plain_text_shows_markdown_as_typed_and_edits_it_as_plain_text(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn images_look_and_open_like_links_and_load_nothing(cx: &mut TestAppContext) {
+fn remote_and_missing_images_look_and_open_like_links(cx: &mut TestAppContext) {
+    // Local images that exist are drawn instead: tests/images.rs (ADR 0198).
     let (editor, cx) = open_editor(
         cx,
         "![pic](https://example.com/p.png) ![local](file:///C:/x.png)\nnext",
@@ -818,7 +819,11 @@ fn images_look_and_open_like_links_and_load_nothing(cx: &mut TestAppContext) {
     let line = bounds(&editor, 0..0, cx);
     let at_display = |column: f32| point(line.left() + px(column * ADVANCE + 4.), line.center().y);
     click(at_display(6.), secondary_key(cx), cx);
-    assert_eq!(cx.opened_url(), None, "only web and mail links open");
+    assert_eq!(
+        cx.opened_url(),
+        None,
+        "only web and mail links, and image files, open"
+    );
     click(at_display(1.), secondary_key(cx), cx);
     assert_eq!(
         cx.opened_url().as_deref(),

@@ -1,6 +1,6 @@
 # 0185. Optional Markdown syntax: callouts, superscript, subscript, heading IDs; images styled as links
 Date: 2026-11-11
-Status: Accepted; amends ADR 0040 and 0150; amended by 0188, 0190
+Status: Accepted; amends ADR 0040 and 0150; amended by 0188, 0190, 0198
 
 ## Context
 Notes copied from GitHub and Obsidian use GFM alerts (`> [!NOTE]`), `^sup^`, `~sub~` and heading
@@ -30,7 +30,8 @@ must stay lazy per block region (ADR 0041) and cost nothing per keystroke.
 - **Images** are inline-only `Tag::Image` decorations of kind `Link`, so they look, hide their
   markers (`![` and `](src)`) and reveal exactly like links. Reference images stay plain text, for
   the reason reference links do (ADR 0040). Ctrl+click passes the source to the existing check:
-  only http, https and mailto open, in the browser. Nothing is fetched, decoded or shown.
+  only http, https and mailto open, in the browser. Nothing is fetched, decoded or shown. (ADR 0198
+  shows local images inline and opens them with Ctrl+click; remote ones are still never fetched.)
 - **Callouts** use `ENABLE_GFM`, which in pulldown-cmark 0.13 adds nothing but the alert tags of
   block quotes (checked in its source; re-check on upgrade). A quote whose first line is only
   `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` (any case, nothing after it, as

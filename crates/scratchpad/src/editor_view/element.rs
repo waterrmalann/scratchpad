@@ -187,8 +187,16 @@ impl EditorView {
         let shimmer = self.shimmer_progress();
         let hovered_heading = self.hovered_heading;
         let mut fold_targets = Vec::new();
+        let anchor_height = self.prepare_images(window);
         let (mut lines, scroll) = self.lines(window);
         let buffer = lines.buffer;
+        // A line at the top that grew as its images loaded grows upwards, out of view (ADR 0198).
+        if let Some(old) = anchor_height
+            && scroll.offset > px(0.)
+        {
+            let line = scroll.line;
+            scroll.offset += lines.height(line) - old;
+        }
         *scroll = match autoscroll {
             Some(autoscroll) => {
                 let head = buffer.offset_to_point(selection.head);
@@ -412,6 +420,15 @@ impl EditorView {
         #[cfg(feature = "test-support")]
         {
             self.match_highlights = frame.found.clone();
+            self.painted_images = frame
+                .lines
+                .iter()
+                .flat_map(|(layout, origin)| {
+                    layout
+                        .images()
+                        .map(|(bounds, path)| (bounds + *origin, path.to_path_buf()))
+                })
+                .collect();
         }
         self.visible_lines = visible_lines;
         self.fold_targets = fold_targets;
@@ -421,7 +438,25 @@ impl EditorView {
         self.scrollbar = frame.scrollbar;
         self.hscrollbar = frame.hscrollbar;
         self.layouts.trim_around(anchor.line);
+        self.load_requested_images(cx);
         frame
+    }
+
+    /// Before a frame is laid out: follows the display's scale, which bitmaps are sized by, and
+    /// starts a frame of the image store. After images loaded, returns the height the line at the
+    /// top of the viewport had before.
+    fn prepare_images(&mut self, window: &Window) -> Option<Pixels> {
+        let scale_factor = window.scale_factor();
+        if scale_factor != self.scale_factor {
+            self.scale_factor = scale_factor;
+            self.styled_for = None;
+        }
+        self.images.next_frame();
+        if !std::mem::take(&mut self.images_loaded) {
+            return None;
+        }
+        self.sync_folds();
+        self.layouts.cached_height(self.scroll.line)
     }
 }
 

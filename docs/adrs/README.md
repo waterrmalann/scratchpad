@@ -77,7 +77,7 @@ with every new ADR.
 | [0170](0170-spell-checking-with-the-system-checker.md) | Spell checking with the system's checker | Accepted; amends 0001 and 0150; amended by 0175, 0180, 0190 |
 | [0175](0175-the-notes-context-menu.md) | The note's context menu, with the spelling corrections in it | Accepted; amends 0150 and 0170 |
 | [0180](0180-typed-replacements.md) | Typed sequences become symbols, and Backspace takes them back | Accepted; amends 0044, 0150 and 0170; amended by 0190 |
-| [0185](0185-optional-markdown-syntax-and-images.md) | Optional Markdown syntax (callouts, superscript, subscript, heading IDs); images styled as links | Accepted; amends 0040 and 0150; amended by 0188, 0190 |
+| [0185](0185-optional-markdown-syntax-and-images.md) | Optional Markdown syntax (callouts, superscript, subscript, heading IDs); images styled as links | Accepted; amends 0040 and 0150; amended by 0188, 0190, 0198 |
 | [0186](0186-tables.md) | GFM tables: decorations, table-wide reveal and an aligned grid | Accepted; amends 0040, 0041 and 0042 |
 | [0187](0187-bare-addresses-are-links.md) | Bare web and e-mail addresses are links, found in text without changing it | Accepted; amends 0040 and 0041; amended by 0190 |
 | [0188](0188-wikilinks-to-pages-in-the-same-folder.md) | Wikilinks to pages in the same folder | Accepted; amends 0072 and 0185; amended by 0190 |
@@ -87,3 +87,4 @@ with every new ADR.
 | [0193](0193-files-too-large-to-edit-open-read-only.md) | Files too large to edit open read-only, read in pieces | Accepted; amends 0007, 0012 and 0145 |
 | [0194](0194-collapsible-headings.md) | Sections fold under their headings | Accepted; amends 0030, 0041 and 0150 |
 | [0195](0195-gpui-0-3-and-no-font-warm-up.md) | GPUI 0.3: one Direct3D device, and no font warm-up | Accepted; amends 0110 |
+| [0198](0198-local-images-shown-inline.md) | Local images are shown inline in live preview | Accepted; amends 0185 |

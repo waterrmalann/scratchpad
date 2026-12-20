@@ -10,6 +10,7 @@ mod element;
 mod find;
 mod folds;
 mod geometry;
+mod images;
 mod layout_cache;
 mod line_layout;
 mod scroll;
@@ -17,6 +18,7 @@ mod spell;
 mod table;
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,6 +36,7 @@ use crate::theme::{ActiveTheme, typography};
 use element::{EditorElement, HScrollbarLayout, ScrollbarLayout};
 pub use find::{BACKGROUND_SEARCH_BYTES, Direction, FindStatus, SEARCH_DEBOUNCE};
 use folds::Folds;
+use images::{ImageContext, ImageStore};
 use layout_cache::LayoutCache;
 use line_layout::{BaseStyle, KeyContext, LineLayout};
 use scroll::{LineHeights, ScrollAnchor, Viewport};
@@ -85,6 +88,8 @@ pub enum LinkTarget {
     Url(String),
     /// A wikilink's page.
     Page(String),
+    /// A local image drawn inline (ADR 0198), opened in the system's viewer.
+    Image(PathBuf),
 }
 
 /// A text editor for one document.
@@ -160,6 +165,18 @@ pub struct EditorView {
     /// Where the last frame drew fold chevrons and the marks after folded headings, in window
     /// coordinates, with the heading line each folds or unfolds.
     fold_targets: Vec<(Bounds<Pixels>, usize)>,
+    /// The decoded local images of the note's lines (ADR 0198).
+    images: ImageStore,
+    /// The folder of the open note, which relative image paths start from; `None` for none.
+    document_dir: Option<PathBuf>,
+    /// Display pixels per logical pixel in the last frame, which bitmaps are sized by.
+    scale_factor: f32,
+    /// An image was decoded since the last frame: the line at the top of the viewport keeps its
+    /// bottom where it is if it grows, so the text being read does not move.
+    images_loaded: bool,
+    /// The images painted in the last frame, in window coordinates, with their files.
+    #[cfg(feature = "test-support")]
+    painted_images: Vec<(Bounds<Pixels>, PathBuf)>,
 }
 
 /// How the next layout brings the cursor into view.
@@ -261,6 +278,12 @@ impl EditorView {
             folds: Folds::default(),
             hovered_heading: None,
             fold_targets: Vec::new(),
+            images: ImageStore::default(),
+            document_dir: None,
+            scale_factor: 1.,
+            images_loaded: false,
+            #[cfg(feature = "test-support")]
+            painted_images: Vec::new(),
         }
     }
 
@@ -542,6 +565,87 @@ impl EditorView {
         self.pages.as_ref()
     }
 
+    /// The folder of the open note, which images with a relative path are found in (ADR 0198);
+    /// `None` shows only images with an absolute path.
+    pub fn set_document_dir(&mut self, dir: Option<PathBuf>, cx: &mut Context<Self>) {
+        if dir != self.document_dir {
+            self.document_dir = dir;
+            self.styled_for = None;
+            cx.notify();
+        }
+    }
+
+    pub fn document_dir(&self) -> Option<&Path> {
+        self.document_dir.as_deref()
+    }
+
+    /// Looks, off the UI thread, for image files changed or created since they were loaded or
+    /// found missing, and loads those again: for when the window becomes active, as another program
+    /// may have changed them.
+    pub fn check_images(&mut self, cx: &mut Context<Self>) {
+        let stamps = self.images.stamps();
+        if stamps.is_empty() {
+            return;
+        }
+        let changed = cx.background_spawn(async move {
+            stamps
+                .into_iter()
+                .filter(|(path, stamp)| images::stamp(path) != *stamp)
+                .map(|(path, _)| path)
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let changed = changed.await;
+            if changed.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                for path in changed {
+                    this.images.reload(path);
+                }
+                this.load_requested_images(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Starts decoding, off the UI thread, the images lines asked for since last time.
+    fn load_requested_images(&mut self, cx: &mut Context<Self>) {
+        let scale = self.scale_factor;
+        for path in self.images.take_requested() {
+            let svg = cx.svg_renderer();
+            let decoding = cx.background_spawn({
+                let path = path.clone();
+                async move { images::decode(&path, &svg, scale) }
+            });
+            cx.spawn(async move |this, cx| {
+                let (stamp, decoded) = decoding.await;
+                let _ = this.update(cx, |this, cx| {
+                    for image in this.images.finish(&path, stamp, decoded) {
+                        cx.drop_image(image, None);
+                    }
+                    // Every line's key is checked again: those showing the image change.
+                    this.styled_for = None;
+                    this.images_loaded = true;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// The images painted in the last frame, in window coordinates, with their files.
+    #[cfg(feature = "test-support")]
+    pub fn painted_images(&self) -> &[(Bounds<Pixels>, PathBuf)] {
+        &self.painted_images
+    }
+
+    /// Bytes of decoded images kept, for tests.
+    #[cfg(feature = "test-support")]
+    pub fn decoded_image_bytes(&self) -> usize {
+        self.images.bytes()
+    }
+
     // --- Engine plumbing ---
 
     /// Runs an edit, notifying observers if the text changed and scrolling to the cursor.
@@ -756,6 +860,11 @@ impl EditorView {
                 pages: self.pages.as_deref(),
                 selection,
                 text_system: window.text_system(),
+                images: Some(ImageContext {
+                    store: &mut self.images,
+                    dir: self.document_dir.as_deref(),
+                    scale: self.scale_factor,
+                }),
             },
             cache: &mut self.layouts,
             folds: &self.folds,
@@ -807,6 +916,9 @@ impl EditorView {
         let layout = &hit.layout;
         if hit.position.y < px(0.) || hit.position.y >= layout.height() {
             return None;
+        }
+        if let Some(path) = layout.image_at(hit.position) {
+            return Some(LinkTarget::Image(path.to_path_buf()));
         }
         let column = layout.column_under(layout.row_at(hit.position.y), hit.position.x)?;
         let offset = self.offset(hit.line, column);
@@ -933,8 +1045,9 @@ impl EditorView {
                 && let Some(link) = self.link_at(event.position, window)
             {
                 match link {
-                    LinkTarget::Url(url) => open_link(&url, cx),
+                    LinkTarget::Url(url) => open_link(&url, self.document_dir.as_deref(), cx),
                     LinkTarget::Page(page) => cx.emit(OpenPage(page)),
+                    LinkTarget::Image(path) => open_image(&path, cx),
                 }
                 return;
             }
@@ -1710,6 +1823,8 @@ fn vertical_target(
             if row + 1 < layout.row_count() {
                 row += 1;
             } else if lines.next_line(line) < buffer.line_count() {
+                // Past the images under the line's rows (ADR 0198).
+                covered += layout.images_height();
                 line = lines.next_line(line);
                 layout = lines.layout(line);
                 row = 0;
@@ -1725,6 +1840,7 @@ fn vertical_target(
             line = above;
             layout = lines.layout(line);
             row = layout.row_count() - 1;
+            covered += layout.images_height();
         } else {
             return (ByteOffset(0), x);
         }
@@ -1825,10 +1941,15 @@ fn base_style(
 }
 
 /// Opens a link with Ctrl+click (PLAN §47). Markdown is text, not executable content (PLAN §60):
-/// only web and mail links are handed to the system, never files, scripts or other schemes.
-fn open_link(url: &str, cx: &App) {
+/// only web and mail links are handed to the system, and local image files (ADR 0198) to its
+/// image viewer; never other files, scripts or other schemes. `dir` is the note's folder, which
+/// relative paths start from.
+fn open_link(url: &str, dir: Option<&Path>, cx: &App) {
     if is_web_or_mail_link(url) {
         cx.open_url(url);
+    } else if let Some(path) = images::resolve(url, dir).filter(|path| images::is_image_path(path))
+    {
+        open_image(&path, cx);
     } else {
         // Only the scheme: the address itself may be private.
         let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
@@ -1836,6 +1957,16 @@ fn open_link(url: &str, cx: &App) {
             scheme,
             "not opening a link that is not a web or mail address"
         );
+    }
+}
+
+/// Opens an image file in the system's default app for its type, if it is one: a file that exists
+/// with an image's extension, never a program or a folder.
+fn open_image(path: &Path, cx: &App) {
+    if images::is_image_path(path) && path.is_file() {
+        cx.open_with_system(path);
+    } else {
+        tracing::info!("not opening an image that is not an existing image file");
     }
 }
 

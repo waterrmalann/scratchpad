@@ -21,6 +21,7 @@ use scratchpad_editor::markdown::{
 use scratchpad_editor::{Bias, Buffer, Selection};
 
 use super::geometry::{Glyph, Indents, LineGeometry, expand_tabs, set_span_width, unwrapped_x};
+use super::images::{self, ImageContext, LineImages, PlacedImage};
 use super::table::{self, GridKey, TableCache, TableLayout};
 use crate::theme::{Theme, typography};
 
@@ -121,6 +122,8 @@ pub(crate) struct LineKey {
     pub widgets: bool,
     /// Lays a table line out as part of an aligned grid (ADR 0186); set by [`KeyContext::key`].
     pub grid: Option<GridKey>,
+    /// The local images the line shows (ADR 0198); set by [`KeyContext::key`].
+    pub images: LineImages,
 }
 
 /// What a line's [`LineKey`] is built from besides the layout cache: the document, how it is shown
@@ -134,6 +137,8 @@ pub(crate) struct KeyContext<'a> {
     /// The selection markers are revealed around; `None` in source mode and plain text.
     pub selection: Option<Selection>,
     pub text_system: &'a WindowTextSystem,
+    /// Where images are found and kept; `None` shows none.
+    pub images: Option<ImageContext<'a>>,
 }
 
 impl KeyContext<'_> {
@@ -146,6 +151,7 @@ impl KeyContext<'_> {
             pages: self.pages,
             selection,
             text_system: self.text_system,
+            images: self.images.as_mut().map(ImageContext::reborrow),
         }
     }
 
@@ -187,7 +193,13 @@ impl KeyContext<'_> {
             styled,
             widgets,
             grid: None,
+            images: LineImages::default(),
         };
+        // Images show in live preview only, never in source mode (ADR 0198).
+        if let (Some(images), Some(selection)) = (self.images.as_mut(), selection) {
+            key.images =
+                images::line_images(markdown, buffer, line, &mut key.styled, selection, images);
+        }
         if let Some(row) = key.styled.style.table {
             match tables.layout(line, row, base, self) {
                 Some(TableLayout::Grid(grid)) => key.grid = Some(grid),
@@ -229,6 +241,7 @@ impl LineKey {
             },
             widgets: false,
             grid: None,
+            images: LineImages::default(),
         }
     }
 }
@@ -489,6 +502,10 @@ pub(crate) struct LineLayout {
     space_above: Pixels,
     ascent: Pixels,
     descent: Pixels,
+    /// Local images drawn under the text, or in its place (ADR 0198).
+    images: Vec<PlacedImage>,
+    /// Where the room the images take ends, below the line's top; 0 without images.
+    images_bottom: Pixels,
 }
 
 impl LineLayout {
@@ -630,7 +647,20 @@ impl LineLayout {
             // same caret and baseline as lines with text. Font metrics report the descent as negative.
             ascent: text_system.ascent(font_id, line_font.size),
             descent: -text_system.descent(font_id, line_font.size),
+            images: Vec::new(),
+            images_bottom: px(0.),
         };
+        if !key.images.images.is_empty() {
+            // In place of the text, from where the first image's text would start; otherwise under
+            // the rows, lined up with wrapped text.
+            let (left, top) = if key.images.replace_text {
+                let first = key.images.images[0].columns.start;
+                (layout.x_for(first), layout.row_top(0))
+            } else {
+                (indents.rest, layout.row_top(layout.row_count()))
+            };
+            (layout.images, layout.images_bottom) = images::place(&key.images, base, left, top);
+        }
         layout.add_shapes(&display, &runs, &widgets, key, base, grid_left);
         layout
     }
@@ -966,7 +996,26 @@ impl LineLayout {
     }
 
     pub fn height(&self) -> Pixels {
-        self.space_above + self.line_height * self.row_count() as f32
+        (self.space_above + self.line_height * self.row_count() as f32).max(self.images_bottom)
+    }
+
+    /// The room images take below the line's rows (all of it where they replace the text).
+    pub fn images_height(&self) -> Pixels {
+        self.height() - (self.space_above + self.line_height * self.row_count() as f32)
+    }
+
+    /// The images drawn, relative to the line's top-left corner, with their files.
+    #[cfg(feature = "test-support")]
+    pub fn images(&self) -> impl Iterator<Item = (Bounds<Pixels>, &std::path::Path)> + '_ {
+        self.images.iter().map(|image| (image.bounds, &*image.path))
+    }
+
+    /// The file of the image drawn at `position`, relative to the line's top-left corner.
+    pub fn image_at(&self, position: Point<Pixels>) -> Option<Arc<std::path::Path>> {
+        self.images
+            .iter()
+            .find(|image| image.bounds.contains(&position))
+            .map(|image| image.path.clone())
     }
 
     /// y of `row`'s top below the line's top. Everything vertical inside a line goes through this
@@ -1055,6 +1104,7 @@ impl LineLayout {
                 shape.paint(origin, window);
             }
         }
+        images::paint(&self.images, origin, window);
     }
 
     fn color_at(&self, column: usize) -> Hsla {
