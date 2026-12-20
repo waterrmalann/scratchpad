@@ -1,12 +1,14 @@
-//! Local images shown inline in live preview (ADR 0198).
+//! Images shown inline in live preview (ADR 0198, 0200).
 //!
 //! An image `![alt](source)` whose source names a local file is decoded off the UI thread and drawn
 //! below its line's text, or in place of the line when the line holds nothing else and the selection
-//! is off it. Remote sources (`http:`, `https:`, `data:` and any other scheme but `file:`) are never
-//! fetched: they stay styled as links, as do files that are missing or cannot be decoded (with a
-//! dashed underline) and images still loading.
+//! is off it. What is shown depends on the document's [`ImageMode`]: nothing with None, local files
+//! with Local, and with Networked also `http:` and `https:` images, fetched by
+//! [`crate::web_images`]. Other sources (`data:` and any other scheme) are never fetched: they stay
+//! styled as links, as do files that are missing or cannot be decoded (with a dashed underline) and
+//! images still loading or that could not be fetched.
 //!
-//! Decoded images live in an [`ImageStore`] kept by the view, keyed by resolved path. A line's
+//! Decoded images live in an [`ImageStore`] kept by the view, keyed by resolved path or URL. A line's
 //! [`LineKey`](super::line_layout::LineKey) holds the images it shows, so a line is laid out again
 //! only when one of its images loads, changes or is dropped. Only lines that are laid out (the
 //! visible ones and a few around them) ask for their images, so a long note decodes only what is
@@ -25,11 +27,13 @@ use gpui::{
     Bounds, Corners, Pixels, Point, RenderImage, SMOOTH_SVG_SCALE_FACTOR, Size, SvgRenderer,
     Window, point, px, size,
 };
+use scratchpad_core::ImageMode;
 use scratchpad_editor::markdown::{DecorationKind, MarkdownState, MarkerKind, StyledLine};
 use scratchpad_editor::{Buffer, ByteOffset, Selection};
 
 use super::line_layout::BaseStyle;
 use crate::theme::typography;
+use crate::web_images;
 
 /// File extensions of the images shown, and opened with Ctrl+click.
 const IMAGE_EXTENSIONS: [&str; 10] = [
@@ -159,6 +163,104 @@ fn percent_decode(text: &str) -> Cow<'_, str> {
     String::from_utf8(decoded).map_or(Cow::Borrowed(text), Cow::Owned)
 }
 
+/// Where an image comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ImageSource {
+    /// A local file, as [`resolve`] finds it.
+    File(Arc<Path>),
+    /// An `http:` or `https:` URL, as [`web_images::web_url`] gives it.
+    Web(Arc<str>),
+}
+
+/// Whether a document has images, and images from the web: what the status bar's Images item
+/// needs (ADR 0200).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageSummary {
+    /// An image of a local file.
+    pub local: bool,
+    /// An image from the web.
+    pub web: bool,
+}
+
+impl ImageSummary {
+    pub fn any(&self) -> bool {
+        self.local || self.web
+    }
+
+    /// The images of `text`, as [`destinations`] finds them.
+    pub fn of(text: &str) -> Self {
+        let mut summary = Self::default();
+        for destination in destinations(text) {
+            if web_images::web_url(destination).is_some() {
+                summary.web = true;
+            } else if resolve(destination, Some(Path::new("")))
+                .is_some_and(|path| is_image_path(&path))
+            {
+                summary.local = true;
+            }
+            if summary.local && summary.web {
+                break;
+            }
+        }
+        summary
+    }
+}
+
+/// The URLs of the images from the web in `text`, as [`web_images::web_url`] gives them.
+pub(crate) fn web_urls(text: &str) -> Vec<String> {
+    let mut urls: Vec<String> = destinations(text).filter_map(web_images::web_url).collect();
+    urls.sort();
+    urls.dedup();
+    urls
+}
+
+/// The destinations of the inline images of `text` (`![alt](destination ...)`, on one line), read
+/// quickly rather than parsed: an image in a code block counts too, and backslash escapes are kept.
+/// Good enough to tell whether a document has images, and which to forget for Reload images.
+fn destinations(text: &str) -> impl Iterator<Item = &str> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        while let Some(found) = text[from..].find("![") {
+            let start = from + found + 2;
+            from = start;
+            let end = text[start..]
+                .find('\n')
+                .map_or(text.len(), |end| start + end);
+            if let Some(destination) = destination_after_alt(&text[start..end]) {
+                return Some(destination);
+            }
+        }
+        None
+    })
+}
+
+/// The destination of an image whose alt text starts `line`: after the `]` that closes the alt
+/// text and a `(`, the text in `<...>` or up to a space or `)`.
+fn destination_after_alt(line: &str) -> Option<&str> {
+    let bytes = line.as_bytes();
+    let (mut depth, mut i) = (1, 0);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let rest = line.get(i + 1..)?.strip_prefix('(')?.trim_start();
+    let destination = match rest.strip_prefix('<') {
+        Some(rest) => &rest[..rest.find('>')?],
+        None => &rest[..rest.find([' ', '\t', ')']).unwrap_or(rest.len())],
+    };
+    (!destination.is_empty()).then_some(destination)
+}
+
 // --- Decoding ---
 
 /// When a file was last changed and its length, to tell whether it changed since; `None` if it is
@@ -236,6 +338,47 @@ fn is_svg(path: &Path) -> bool {
 fn is_empty(image: &RenderImage) -> bool {
     let pixels = image.size(0);
     pixels.width.0 <= 0 || pixels.height.0 <= 0
+}
+
+/// Decodes an image fetched from the web, by its content: a bitmap as [`decode_bytes`] does, or an
+/// SVG that draws only what it holds ([`is_self_contained_svg`]). Run it off the UI thread.
+pub(crate) fn decode_web(bytes: &[u8], svg: &SvgRenderer, scale: f32) -> Option<Decoded> {
+    let svg_allowed = bitmap_format(bytes).is_none() && is_self_contained_svg(bytes);
+    decode_bytes(bytes, svg_allowed, svg, scale)
+}
+
+/// Whether `bytes` are an SVG document that refers to nothing outside itself: every `href` (any
+/// namespace, so `xlink:href` too) points into the document (`#id`) or is a bitmap in a `data:`
+/// URL. The SVG renderer reads an `<image>`'s file from the disk, and an SVG from the web must not
+/// make it read anything (ADR 0200). Compressed SVG (`.svgz`) is not accepted.
+pub(crate) fn is_self_contained_svg(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let Ok(document) = roxmltree::Document::parse_with_options(text, options) else {
+        return false;
+    };
+    document.root_element().tag_name().name() == "svg"
+        && document.descendants().all(|node| {
+            node.attributes()
+                .all(|attribute| attribute.name() != "href" || is_internal_href(attribute.value()))
+        })
+}
+
+fn is_internal_href(href: &str) -> bool {
+    let href = href.trim();
+    let lowercase = href.get(..20).unwrap_or(href).to_ascii_lowercase();
+    href.starts_with('#')
+        || ["png", "jpeg", "jpg", "gif", "webp"].iter().any(|kind| {
+            lowercase
+                .strip_prefix("data:image/")
+                .and_then(|rest| rest.strip_prefix(kind))
+                .is_some_and(|rest| rest.starts_with([';', ',']))
+        })
 }
 
 /// The bitmap formats decoded. Each is decoded by its own decoder, named here, so the linker keeps
@@ -340,32 +483,32 @@ struct Entry {
     used: u64,
 }
 
-/// What the store has for a path.
+/// What the store has for an image.
 pub(crate) enum Lookup {
     Loading,
     Failed,
     Loaded(Picture),
 }
 
-/// The decoded images of the note's lines, by path. Each is decoded once and kept while shown, and
-/// beyond that within a memory budget.
+/// The decoded images of the note's lines, by path or URL. Each is decoded once and kept while
+/// shown, and beyond that within a memory budget.
 #[derive(Default)]
 pub(crate) struct ImageStore {
-    entries: HashMap<Arc<Path>, Entry>,
-    /// Paths asked for that nobody has started loading yet.
-    requested: Vec<Arc<Path>>,
+    entries: HashMap<ImageSource, Entry>,
+    /// Images asked for that nobody has started loading yet, with the line each was asked for on.
+    requested: Vec<(ImageSource, usize)>,
     frame: u64,
     /// Bytes of the decoded images kept.
     bytes: usize,
 }
 
 impl ImageStore {
-    /// What is known about the image at `path`, at `scale` display pixels per logical pixel. An
-    /// image not asked for before is requested: [`take_requested`](Self::take_requested) hands it
-    /// out to be loaded.
-    pub fn lookup(&mut self, path: &Path, scale: f32) -> Lookup {
+    /// What is known about the image from `source`, at `scale` display pixels per logical pixel,
+    /// for `line`. An image not asked for before is requested:
+    /// [`take_requested`](Self::take_requested) hands it out to be loaded.
+    pub fn lookup(&mut self, source: &ImageSource, scale: f32, line: usize) -> Lookup {
         let frame = self.frame;
-        if let Some(entry) = self.entries.get_mut(path) {
+        if let Some(entry) = self.entries.get_mut(source) {
             entry.used = frame;
             return match &entry.state {
                 State::Loading => Lookup::Loading,
@@ -373,19 +516,50 @@ impl ImageStore {
                 State::Loaded { decoded, .. } => Lookup::Loaded(Picture::new(decoded, scale)),
             };
         }
-        let path: Arc<Path> = path.into();
-        self.requested.push(path.clone());
+        self.requested.push((source.clone(), line));
         let entry = Entry {
             state: State::Loading,
             used: frame,
         };
-        self.entries.insert(path, entry);
+        self.entries.insert(source.clone(), entry);
         Lookup::Loading
     }
 
-    /// The paths to load, each handed out once.
-    pub fn take_requested(&mut self) -> Vec<Arc<Path>> {
+    /// The images to load, each handed out once, with the line each was asked for on.
+    pub fn take_requested(&mut self) -> Vec<(ImageSource, usize)> {
         std::mem::take(&mut self.requested)
+    }
+
+    /// Forgets what is known about `source` (an image waiting for a download that was given up),
+    /// so that it is asked for again. Returns its picture, if it had one, for the GPU to drop.
+    pub fn forget(&mut self, source: &ImageSource) -> Option<Arc<RenderImage>> {
+        self.requested.retain(|(requested, _)| requested != source);
+        match self.entries.remove(source)?.state {
+            State::Loaded { decoded, .. } => {
+                self.bytes -= bytes(&decoded.image);
+                Some(decoded.image)
+            }
+            _ => None,
+        }
+    }
+
+    /// Forgets the images from the web: all of them, or with `keep_loaded` those not loaded
+    /// (waiting, being fetched or failed), which are asked for again when next laid out. Returns
+    /// the pictures dropped, for the GPU to drop too.
+    pub fn forget_web(&mut self, keep_loaded: bool) -> Vec<Arc<RenderImage>> {
+        let doomed: Vec<ImageSource> = self
+            .entries
+            .iter()
+            .filter(|(source, entry)| {
+                matches!(source, ImageSource::Web(_))
+                    && !(keep_loaded && matches!(entry.state, State::Loaded { .. }))
+            })
+            .map(|(source, _)| source.clone())
+            .collect();
+        doomed
+            .iter()
+            .filter_map(|source| self.forget(source))
+            .collect()
     }
 
     /// A new frame starts: images not asked for in it may be dropped to stay in budget.
@@ -393,16 +567,16 @@ impl ImageStore {
         self.frame += 1;
     }
 
-    /// Stores what loading `path` gave. Returns the images no longer kept (the one replaced, and any
-    /// dropped to stay in budget), for the GPU to drop too.
+    /// Stores what loading `source` gave. Returns the images no longer kept (the one replaced, and
+    /// any dropped to stay in budget), for the GPU to drop too.
     pub fn finish(
         &mut self,
-        path: &Path,
+        source: &ImageSource,
         stamp: Stamp,
         decoded: Option<Decoded>,
     ) -> Vec<Arc<RenderImage>> {
         let mut dropped = Vec::new();
-        let Some(entry) = self.entries.get_mut(path) else {
+        let Some(entry) = self.entries.get_mut(source) else {
             return dropped;
         };
         if let State::Loaded { decoded, .. } = &entry.state {
@@ -427,22 +601,22 @@ impl ImageStore {
         if self.bytes <= MEMORY_BUDGET {
             return dropped;
         }
-        let mut loaded: Vec<(u64, Arc<Path>)> = self
+        let mut loaded: Vec<(u64, ImageSource)> = self
             .entries
             .iter()
             .filter(|(_, entry)| matches!(entry.state, State::Loaded { .. }))
             .filter(|(_, entry)| entry.used < self.frame)
-            .map(|(path, entry)| (entry.used, path.clone()))
+            .map(|(source, entry)| (entry.used, source.clone()))
             .collect();
-        loaded.sort();
-        for (_, path) in loaded {
+        loaded.sort_by_key(|(used, _)| *used);
+        for (_, source) in loaded {
             if self.bytes <= MEMORY_BUDGET {
                 break;
             }
             if let Some(Entry {
                 state: State::Loaded { decoded, .. },
                 ..
-            }) = self.entries.remove(&path)
+            }) = self.entries.remove(&source)
             {
                 self.bytes -= bytes(&decoded.image);
                 dropped.push(decoded.image);
@@ -451,16 +625,17 @@ impl ImageStore {
         dropped
     }
 
-    /// The files of the images loaded or failed, with what they were like then, to find those
-    /// changed since.
+    /// The files of the local images loaded or failed, with what they were like then, to find
+    /// those changed since.
     pub fn stamps(&self) -> Vec<(Arc<Path>, Stamp)> {
         self.entries
             .iter()
-            .filter_map(|(path, entry)| match &entry.state {
-                State::Loaded { stamp, .. } | State::Failed { stamp } => {
-                    Some((path.clone(), *stamp))
-                }
-                State::Loading => None,
+            .filter_map(|(source, entry)| match (source, &entry.state) {
+                (
+                    ImageSource::File(path),
+                    State::Loaded { stamp, .. } | State::Failed { stamp },
+                ) => Some((path.clone(), *stamp)),
+                _ => None,
             })
             .collect()
     }
@@ -468,8 +643,13 @@ impl ImageStore {
     /// Asks for `path` to be loaded again, its file having changed. What it shows now stays until
     /// then.
     pub fn reload(&mut self, path: Arc<Path>) {
-        if self.entries.contains_key(&path) && !self.requested.contains(&path) {
-            self.requested.push(path);
+        let source = ImageSource::File(path);
+        let requested = self
+            .requested
+            .iter()
+            .any(|(requested, _)| *requested == source);
+        if self.entries.contains_key(&source) && !requested {
+            self.requested.push((source, 0));
         }
     }
 
@@ -535,12 +715,13 @@ impl std::fmt::Debug for Picture {
 
 // --- A line's images ---
 
-/// What lines are laid out with to show images: the store, the note's folder and the display's
-/// scale.
+/// What lines are laid out with to show images: the store, the note's folder, the display's scale
+/// and which images the document shows.
 pub(crate) struct ImageContext<'a> {
     pub store: &'a mut ImageStore,
     pub dir: Option<&'a Path>,
     pub scale: f32,
+    pub mode: ImageMode,
 }
 
 impl ImageContext<'_> {
@@ -549,7 +730,19 @@ impl ImageContext<'_> {
             store: self.store,
             dir: self.dir,
             scale: self.scale,
+            mode: self.mode,
         }
+    }
+
+    /// Where the image `destination` names is, if the document shows images from there.
+    fn source(&self, destination: &str) -> Option<ImageSource> {
+        if let Some(path) = resolve(destination, self.dir).filter(|path| is_image_path(path)) {
+            return Some(ImageSource::File(path.into()));
+        }
+        (self.mode == ImageMode::Networked)
+            .then(|| web_images::web_url(destination))
+            .flatten()
+            .map(|url| ImageSource::Web(url.into()))
     }
 }
 
@@ -558,7 +751,7 @@ impl ImageContext<'_> {
 pub(crate) struct ImageKey {
     /// Buffer columns of the whole `![alt](source)`.
     pub columns: Range<usize>,
-    pub path: Arc<Path>,
+    pub source: ImageSource,
     pub picture: Picture,
 }
 
@@ -574,7 +767,7 @@ pub(crate) struct LineImages {
 /// The images `line` shows in live preview around `selection`, styled as `styled`, which this
 /// adjusts: an image whose file is missing or cannot be decoded is drawn as a link to a missing
 /// page (dashed), and images that take the place of the text hide it. Images in tables and code
-/// are never shown.
+/// are never shown, nor any with the image mode None.
 pub(crate) fn line_images(
     markdown: &mut MarkdownState,
     buffer: &Buffer,
@@ -588,7 +781,8 @@ pub(crate) fn line_images(
         .spans
         .iter()
         .any(|span| span.marker == Some(MarkerKind::Link));
-    if !has_link || styled.style.table.is_some() || styled.style.code_block {
+    let shown = cx.mode != ImageMode::None;
+    if !shown || !has_link || styled.style.table.is_some() || styled.style.code_block {
         return found;
     }
     let line_start = buffer.line_start(line);
@@ -604,22 +798,19 @@ pub(crate) fn line_images(
             && range.end <= line_end
             && decoration.markers.first() == Some(&opener)
             && buffer.text_for_range(opener) == "![";
-        let Some(path) = is_image
-            .then(|| resolve(destination, cx.dir))
-            .flatten()
-            .filter(|path| is_image_path(path))
-        else {
+        let Some(source) = is_image.then(|| cx.source(destination)).flatten() else {
             continue;
         };
         let columns = range.start.0 - line_start.0..range.end.0 - line_start.0;
-        match cx.store.lookup(&path, cx.scale) {
+        match cx.store.lookup(&source, cx.scale, line) {
             Lookup::Loaded(picture) => found.images.push(ImageKey {
                 columns,
-                path: path.into(),
+                source,
                 picture,
             }),
-            Lookup::Failed => failed.push(columns),
-            Lookup::Loading => {}
+            // An image from the web that could not be fetched is a link like any other.
+            Lookup::Failed if matches!(source, ImageSource::File(_)) => failed.push(columns),
+            Lookup::Failed | Lookup::Loading => {}
         }
     }
     for span in &mut styled.spans {
@@ -676,7 +867,7 @@ fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
 pub(crate) struct PlacedImage {
     pub bounds: Bounds<Pixels>,
     pub image: Arc<RenderImage>,
-    pub path: Arc<Path>,
+    pub source: ImageSource,
     /// Buffer columns of its `![alt](source)`, for screen readers (ADR 0196).
     pub columns: Range<usize>,
 }
@@ -722,7 +913,7 @@ pub(crate) fn place(
         placed.push(PlacedImage {
             bounds: Bounds::new(point(left, y), shown),
             image: image.picture.image.clone(),
-            path: image.path.clone(),
+            source: image.source.clone(),
             columns: image.columns.clone(),
         });
         y += shown.height + gap;
@@ -957,6 +1148,83 @@ mod tests {
             .write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
             .expect("encodes");
         bytes
+    }
+
+    #[test]
+    fn a_documents_images_are_found_without_parsing_it() {
+        let summary = |text: &str| ImageSummary::of(text);
+        assert_eq!(summary("no images"), ImageSummary::default());
+        assert_eq!(
+            summary("a ![pic](pic.png) b"),
+            ImageSummary {
+                local: true,
+                web: false
+            }
+        );
+        assert_eq!(
+            summary("![](https://example.com/a)"),
+            ImageSummary {
+                local: false,
+                web: true
+            }
+        );
+        assert!(summary("x\n![a [nested] alt](<my pic.jpg> \"title\")").local);
+        assert!(summary("![a](C:/Pictures/a.gif)").local);
+        // Not images: a link, a data URL, a file that is no image, a broken image, one split
+        // over two lines.
+        for text in [
+            "[link](pic.png)",
+            "![a](data:image/png;base64,iVBORw0KGgo=)",
+            "![a](notes.txt)",
+            "![a]",
+            "![a] (pic.png)",
+            "![a\n](pic.png)",
+            "![a](ftp://example.com/a.png)",
+        ] {
+            assert_eq!(summary(text), ImageSummary::default(), "{text:?}");
+        }
+        assert_eq!(
+            web_urls(
+                "![a](https://b.example/2.png) ![b](https://a.example/1.png#x)\n![c](https://b.example/2.png)"
+            ),
+            ["https://a.example/1.png", "https://b.example/2.png"]
+        );
+    }
+
+    #[test]
+    fn svg_from_the_web_must_refer_to_nothing_outside_itself() {
+        let svg = |body: &str| {
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" \
+                 xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">{body}</svg>"
+            )
+        };
+        for body in [
+            "<rect width=\"10\" height=\"10\"/>",
+            "<defs><rect id=\"r\" width=\"5\" height=\"5\"/></defs><use href=\"#r\"/>",
+            "<image href=\"data:image/png;base64,iVBORw0KGgo=\"/>",
+            "<image xlink:href=\" DATA:image/JPEG;base64,/9j/\"/>",
+        ] {
+            assert!(is_self_contained_svg(svg(body).as_bytes()), "{body}");
+        }
+        for body in [
+            "<image href=\"C:/Windows/a.png\"/>",
+            "<image xlink:href=\"secret.png\"/>",
+            "<image href=\"file:///C:/a.png\"/>",
+            "<image href=\"https://example.com/a.png\"/>",
+            "<image href=\"data:image/svg+xml;base64,PHN2Zy8+\"/>",
+            "<image href=\"data:text/plain,a\"/>",
+            "<use href=\"other.svg#r\"/>",
+        ] {
+            assert!(!is_self_contained_svg(svg(body).as_bytes()), "{body}");
+        }
+        // Entities are read as the renderer reads them.
+        let entity = "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY f \"C:/a.png\">]>\
+            <svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"&f;\"/></svg>";
+        assert!(!is_self_contained_svg(entity.as_bytes()));
+        assert!(!is_self_contained_svg(b"<html><body/></html>"));
+        assert!(!is_self_contained_svg(b"\x1f\x8b compressed"));
+        assert!(!is_self_contained_svg(b"not xml"));
     }
 
     fn natural(width: f32, height: f32) -> Size<Pixels> {

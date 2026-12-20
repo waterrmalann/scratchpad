@@ -136,6 +136,16 @@ pub mod view {
             ToggleAutocorrect,
             /// Turns replacing typed sequences such as `->` by their symbol on or off (ADR 0180).
             ToggleAutoReplace,
+            /// The open document shows images as Settings > Images says (ADR 0200).
+            ImagesDefault,
+            /// The open document shows no images: each is a link.
+            ImagesNone,
+            /// The open document shows images of local files.
+            ImagesLocal,
+            /// The open document shows images of local files and from the web.
+            ImagesNetworked,
+            /// Fetches the open document's images from the web again, rather than from the cache.
+            ReloadImages,
             /// Turns Markdown callouts (GFM alerts such as `> [!NOTE]`) on or off (ADR 0185).
             ToggleCallouts,
             /// Turns Markdown superscript (`^x^`) on or off (ADR 0185).

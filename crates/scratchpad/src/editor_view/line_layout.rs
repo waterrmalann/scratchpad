@@ -21,7 +21,7 @@ use scratchpad_editor::markdown::{
 use scratchpad_editor::{Bias, Buffer, Selection};
 
 use super::geometry::{Glyph, Indents, LineGeometry, expand_tabs, set_span_width, unwrapped_x};
-use super::images::{self, ImageContext, LineImages, PlacedImage};
+use super::images::{self, ImageContext, ImageSource, LineImages, PlacedImage};
 use super::table::{self, GridKey, TableCache, TableLayout};
 use crate::theme::{Theme, typography};
 
@@ -1004,10 +1004,12 @@ impl LineLayout {
         self.height() - (self.space_above + self.line_height * self.row_count() as f32)
     }
 
-    /// The images drawn, relative to the line's top-left corner, with their files.
+    /// The images drawn, relative to the line's top-left corner, with their sources.
     #[cfg(feature = "test-support")]
-    pub fn images(&self) -> impl Iterator<Item = (Bounds<Pixels>, &std::path::Path)> + '_ {
-        self.images.iter().map(|image| (image.bounds, &*image.path))
+    pub fn images(&self) -> impl Iterator<Item = (Bounds<Pixels>, &ImageSource)> + '_ {
+        self.images
+            .iter()
+            .map(|image| (image.bounds, &image.source))
     }
 
     /// The images drawn, relative to the line's top-left corner, with the buffer columns of their
@@ -1018,12 +1020,12 @@ impl LineLayout {
             .map(|image| (image.bounds, image.columns.clone()))
     }
 
-    /// The file of the image drawn at `position`, relative to the line's top-left corner.
-    pub fn image_at(&self, position: Point<Pixels>) -> Option<Arc<std::path::Path>> {
+    /// Where the image drawn at `position`, relative to the line's top-left corner, comes from.
+    pub fn image_at(&self, position: Point<Pixels>) -> Option<ImageSource> {
         self.images
             .iter()
             .find(|image| image.bounds.contains(&position))
-            .map(|image| image.path.clone())
+            .map(|image| image.source.clone())
     }
 
     /// y of `row`'s top below the line's top. Everything vertical inside a line goes through this

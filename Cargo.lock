@@ -4894,14 +4894,17 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "roxmltree 0.21.3",
  "scratchpad",
  "scratchpad-core",
  "scratchpad-editor",
  "scratchpad-spell",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "windows 0.61.3",
  "winresource",
 ]
 

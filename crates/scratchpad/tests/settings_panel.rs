@@ -171,11 +171,11 @@ fn the_settings_work_from_the_keyboard(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("left");
     assert_eq!(theme_mode(cx), ThemeMode::Dark);
 
-    // Tab leaves the theme control (the arrows do nothing on a button)...
+    // Tab leaves the theme control for the images (whose arrows choose the images)...
     cx.simulate_keystrokes("tab right");
     assert_eq!(theme_mode(cx), ThemeMode::Dark);
     // ...and comes back to it after Change…, Open Folder and Close.
-    cx.simulate_keystrokes("tab tab tab right");
+    cx.simulate_keystrokes("tab tab tab tab right");
     assert_eq!(theme_mode(cx), ThemeMode::System);
 
     // Shift+Tab from the theme control wraps around to Close; Enter presses it.
@@ -330,8 +330,9 @@ fn a_folder_set_by_the_environment_cannot_be_changed(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-,");
     assert!(cx.debug_bounds("notes-folder-overridden").is_some());
     assert!(cx.debug_bounds("button:change-folder").is_none());
-    // The keyboard cannot reach "Change…": Tab goes from the theme to Open Folder, then Close.
-    cx.simulate_keystrokes("tab tab");
+    // The keyboard cannot reach "Change…": Tab goes from the theme to the images, Open Folder,
+    // then Close.
+    cx.simulate_keystrokes("tab tab tab");
     press_enter(cx);
     assert!(!is_open(&root, cx), "Enter pressed Close");
     // Nor does clicking it do anything.

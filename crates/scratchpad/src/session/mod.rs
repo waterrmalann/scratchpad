@@ -28,7 +28,7 @@ use scratchpad_editor::{Buffer, TextSnapshot};
 use crate::app::Storage;
 use crate::editor_view::{EditorEvent, EditorView};
 use crate::notes::{DraftId, Notes, NotesEvent, same_file, title_of};
-use crate::toast;
+use crate::{settings, toast};
 pub use watch::POLL_INTERVAL;
 use writer::{Job, Loaded, Moved, Outcome, Running, SaveText, TooLarge, Writer};
 
@@ -310,6 +310,16 @@ impl Session {
     }
 
     /// The decisions waiting for the user.
+    /// The document the editor shows, once it is read: the file of a note or of a file from
+    /// outside the notes folder, or a new note.
+    pub fn document(&self) -> Option<Result<&Path, DraftId>> {
+        match &self.doc.target {
+            Target::Note(path) => Some(Ok(path)),
+            Target::Draft { id, .. } => Some(Err(*id)),
+            Target::Loading(_) | Target::None => None,
+        }
+    }
+
     pub fn notices(&self) -> Vec<Notice> {
         let document = self.doc.notice.as_ref().map(|notice| match notice {
             DocumentNotice::NotUtf8 => Notice::NotUtf8,
@@ -429,6 +439,10 @@ impl Session {
                 let markdown = too_large.is_none() && (!external || is_markdown_file(&path));
                 self.editor.update(cx, |editor, cx| {
                     editor.set_markdown(markdown, cx);
+                    // Before the text: images are never fetched for a document that does not
+                    // ask for it (ADR 0200).
+                    let choice = settings::document_image_mode(&path, cx);
+                    editor.set_image_mode(choice, settings::default_image_mode(cx), cx);
                     editor.set_buffer(buffer, cx);
                     editor.set_read_only(lossy || too_large.is_some(), cx);
                 });
@@ -479,6 +493,7 @@ impl Session {
         self.watch_file(None, cx);
         self.editor.update(cx, |editor, cx| {
             editor.set_markdown(true, cx);
+            editor.set_image_mode(None, settings::default_image_mode(cx), cx);
             // A new note starts as a heading, which the user can backspace away.
             editor.set_text(NEW_NOTE_TEXT, cx);
             editor.move_cursor_to_end(cx);

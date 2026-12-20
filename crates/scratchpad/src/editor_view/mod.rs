@@ -29,16 +29,18 @@ use gpui::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, UTF16Selection, Window, div, font,
     prelude::*, px,
 };
-use scratchpad_core::PageIndex;
+use scratchpad_core::{ImageMode, PageIndex};
 use scratchpad_editor::markdown::{MarkdownOptions, MarkdownState};
 use scratchpad_editor::{Bias, Buffer, ByteOffset, Editor, Goal, Motion, Selection, Utf16Offset};
 
 use crate::actions::editor::*;
 use crate::theme::{ActiveTheme, typography};
+use crate::web_images;
 use element::{EditorElement, HScrollbarLayout, ScrollbarLayout};
 pub use find::{BACKGROUND_SEARCH_BYTES, Direction, FindStatus, SEARCH_DEBOUNCE};
 use folds::Folds;
-use images::{ImageContext, ImageStore};
+pub use images::ImageSummary;
+use images::{ImageContext, ImageSource, ImageStore};
 use layout_cache::LayoutCache;
 use line_layout::{BaseStyle, KeyContext, LineLayout};
 use scroll::{LineHeights, ScrollAnchor, Viewport};
@@ -69,6 +71,13 @@ const DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
 /// Inserted by the Tab key: spaces look the same in every font and Markdown reads them as
 /// indentation (ADR 0031).
 const TAB: &str = "    ";
+/// Documents up to this long are scanned for images on every change; longer ones once typing
+/// pauses for [`IMAGE_SCAN_DELAY`], off the UI thread (ADR 0200).
+const IMAGE_SCAN_NOW_BYTES: usize = 256 * 1024;
+const IMAGE_SCAN_DELAY: Duration = Duration::from_millis(300);
+/// Images from the web asked for on lines this many lines (or a screen, if more) beyond the
+/// viewport are not downloaded while they wait for a slot: they are asked for again when laid out.
+const WEB_IMAGE_MARGIN_LINES: usize = 20;
 
 /// Emitted by [`EditorView`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,12 +185,37 @@ pub struct EditorView {
     /// An image was decoded since the last frame: the line at the top of the viewport keeps its
     /// bottom where it is if it grows, so the text being read does not move.
     images_loaded: bool,
-    /// The images painted in the last frame, in window coordinates, with their files.
+    /// Which images the document shows (ADR 0200): its own choice if it has one, else the
+    /// setting's.
+    image_mode: ImageMode,
+    /// The document's own choice, `None` to follow the setting.
+    image_choice: Option<ImageMode>,
+    /// Whether the document has images, as last scanned, and the scan waiting for typing to pause.
+    image_summary: ImageSummary,
+    image_scan: Option<Task<()>>,
+    /// Downloads of images from the web.
+    web: WebLoads,
+    /// The images painted in the last frame, in window coordinates, with their sources.
     #[cfg(feature = "test-support")]
-    painted_images: Vec<(Bounds<Pixels>, PathBuf)>,
+    painted_images: Vec<(Bounds<Pixels>, ImageSource)>,
     /// The text around the viewport as a screen reader reads it, filled only while one is
     /// connected (ADR 0196).
     accessible_text: crate::a11y::SharedTextRuns,
+}
+
+/// Downloads of images from the web for the open document (ADR 0200).
+#[derive(Default)]
+struct WebLoads {
+    /// Downloads running, at most [`web_images::MAX_DOWNLOADS`].
+    running: usize,
+    /// Images waiting for a download slot, with the line each was asked for on.
+    queue: Vec<(Arc<str>, usize)>,
+    /// Stops the running downloads; replaced when they are cancelled.
+    cancel: web_images::Cancel,
+    /// Counts cancellations: what a download of an earlier one brings is dropped.
+    generation: u64,
+    /// Reload images is deleting the cached copies: no download starts until it is done.
+    paused: bool,
 }
 
 /// How the next layout brings the cursor into view.
@@ -287,6 +321,11 @@ impl EditorView {
             document_dir: None,
             scale_factor: 1.,
             images_loaded: false,
+            image_mode: ImageMode::default(),
+            image_choice: None,
+            image_summary: ImageSummary::default(),
+            image_scan: None,
+            web: WebLoads::default(),
             #[cfg(feature = "test-support")]
             painted_images: Vec::new(),
             accessible_text: Default::default(),
@@ -315,6 +354,8 @@ impl EditorView {
         self.click_offset = None;
         self.find_text_changed(true, cx);
         self.spell_text_changed(true, cx);
+        self.cancel_web_loads(cx);
+        self.images_text_changed(true, cx);
         self.log_stamp = None;
         if is_log(self.editor.buffer()) {
             self.move_cursor_to_end(cx);
@@ -363,6 +404,7 @@ impl EditorView {
         self.editor.move_to(offset, false);
         self.find_text_changed(false, cx);
         self.spell_text_changed(false, cx);
+        self.images_text_changed(false, cx);
         cx.notify();
     }
 
@@ -615,10 +657,18 @@ impl EditorView {
         .detach();
     }
 
-    /// Starts decoding, off the UI thread, the images lines asked for since last time.
+    /// Starts decoding, off the UI thread, the local images lines asked for since last time, and
+    /// queues those from the web for a download slot.
     fn load_requested_images(&mut self, cx: &mut Context<Self>) {
         let scale = self.scale_factor;
-        for path in self.images.take_requested() {
+        for (source, line) in self.images.take_requested() {
+            let path = match source {
+                ImageSource::File(path) => path,
+                ImageSource::Web(url) => {
+                    self.web.queue.push((url, line));
+                    continue;
+                }
+            };
             let svg = cx.svg_renderer();
             let decoding = cx.background_spawn({
                 let path = path.clone();
@@ -627,23 +677,242 @@ impl EditorView {
             cx.spawn(async move |this, cx| {
                 let (stamp, decoded) = decoding.await;
                 let _ = this.update(cx, |this, cx| {
-                    for image in this.images.finish(&path, stamp, decoded) {
-                        cx.drop_image(image, None);
+                    this.image_loaded(&ImageSource::File(path), stamp, decoded, cx);
+                });
+            })
+            .detach();
+        }
+        self.start_web_loads(cx);
+    }
+
+    /// Stores what loading an image gave, and lays out again the lines that show it.
+    fn image_loaded(
+        &mut self,
+        source: &ImageSource,
+        stamp: images::Stamp,
+        decoded: Option<images::Decoded>,
+        cx: &mut Context<Self>,
+    ) {
+        for image in self.images.finish(source, stamp, decoded) {
+            cx.drop_image(image, None);
+        }
+        // Every line's key is checked again: those showing the image change.
+        self.styled_for = None;
+        self.images_loaded = true;
+        cx.notify();
+    }
+
+    /// Starts downloads of images from the web while fewer than [`web_images::MAX_DOWNLOADS`] run,
+    /// those nearest the viewport first. Images asked for far from it (the view scrolled on) are
+    /// not downloaded: they are forgotten, and asked for again if their lines are laid out again.
+    fn start_web_loads(&mut self, cx: &mut Context<Self>) {
+        if self.web.paused || self.web.queue.is_empty() {
+            return;
+        }
+        let visible = self.visible_lines.clone();
+        let margin = visible.len().max(WEB_IMAGE_MARGIN_LINES);
+        let near = visible.start.saturating_sub(margin)..visible.end + margin;
+        let (queue, store) = (&mut self.web.queue, &mut self.images);
+        let before = queue.len();
+        queue.retain(|(url, line)| {
+            let keep = near.contains(line);
+            if !keep {
+                store.forget(&ImageSource::Web(url.clone()));
+            }
+            keep
+        });
+        if queue.len() != before {
+            // Lines laid out from here on ask for their images again.
+            self.styled_for = None;
+        }
+        let distance = |line: usize| {
+            line.saturating_sub(visible.end.saturating_sub(1))
+                .max(visible.start.saturating_sub(line))
+        };
+        while self.web.running < web_images::MAX_DOWNLOADS {
+            let Some(next) = (0..self.web.queue.len()).min_by_key(|&ix| {
+                let line = self.web.queue[ix].1;
+                (distance(line), line)
+            }) else {
+                break;
+            };
+            let (url, _) = self.web.queue.swap_remove(next);
+            self.web.running += 1;
+            let (cancel, generation) = (self.web.cancel.clone(), self.web.generation);
+            let dir = web_images::cache_dir(cx);
+            let svg = cx.svg_renderer();
+            let scale = self.scale_factor;
+            let loading = cx.background_spawn({
+                let url = url.clone();
+                async move {
+                    let bytes = web_images::load(&url, dir.as_deref(), cancel.flag())?;
+                    images::decode_web(&bytes, &svg, scale)
+                }
+            });
+            cx.spawn(async move |this, cx| {
+                let decoded = loading.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.web.running -= 1;
+                    if generation == this.web.generation {
+                        this.image_loaded(&ImageSource::Web(url), None, decoded, cx);
                     }
-                    // Every line's key is checked again: those showing the image change.
-                    this.styled_for = None;
-                    this.images_loaded = true;
-                    cx.notify();
+                    this.start_web_loads(cx);
                 });
             })
             .detach();
         }
     }
 
-    /// The images painted in the last frame, in window coordinates, with their files.
+    /// Stops the downloads of images from the web (they end at their next read) and forgets the
+    /// images not loaded, which are asked for again when next laid out: another document opened,
+    /// or the image mode changed.
+    fn cancel_web_loads(&mut self, cx: &mut Context<Self>) {
+        self.web.cancel.cancel();
+        self.web.cancel = web_images::Cancel::default();
+        self.web.generation += 1;
+        self.web.queue.clear();
+        for image in self.images.forget_web(true) {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// Which images the document shows: `choice`, its own, or else `default`, the setting's
+    /// (ADR 0200). Networked shows local images too; where images cannot be fetched from the web,
+    /// it shows only those.
+    pub fn set_image_mode(
+        &mut self,
+        choice: Option<ImageMode>,
+        default: ImageMode,
+        cx: &mut Context<Self>,
+    ) {
+        let mut mode = choice.unwrap_or(default);
+        if mode == ImageMode::Networked && !web_images::AVAILABLE {
+            mode = ImageMode::Local;
+        }
+        if choice != self.image_choice {
+            self.image_choice = choice;
+            cx.notify();
+        }
+        if mode == self.image_mode {
+            return;
+        }
+        if self.image_mode == ImageMode::Networked {
+            self.cancel_web_loads(cx);
+            for image in self.images.forget_web(false) {
+                cx.drop_image(image, None);
+            }
+        }
+        self.image_mode = mode;
+        self.styled_for = None;
+        cx.notify();
+    }
+
+    /// Which images the document shows.
+    pub fn image_mode(&self) -> ImageMode {
+        self.image_mode
+    }
+
+    /// The document's own image mode, `None` while it follows the setting.
+    pub fn image_choice(&self) -> Option<ImageMode> {
+        self.image_choice
+    }
+
+    /// Whether the document has images, and images from the web, as last scanned.
+    pub fn image_summary(&self) -> ImageSummary {
+        self.image_summary
+    }
+
+    /// Reload images (ADR 0200): drops the images from the web, deletes the cached copies of this
+    /// document's, and downloads them again as their lines are laid out.
+    pub fn reload_web_images(&mut self, cx: &mut Context<Self>) {
+        if self.image_mode != ImageMode::Networked {
+            return;
+        }
+        self.cancel_web_loads(cx);
+        for image in self.images.forget_web(false) {
+            cx.drop_image(image, None);
+        }
+        self.styled_for = None;
+        self.web.paused = true;
+        cx.notify();
+        let snapshot = self.editor.buffer().snapshot();
+        let dir = web_images::cache_dir(cx);
+        let forgetting = cx.background_spawn(async move {
+            if let Some(dir) = dir {
+                web_images::forget(&images::web_urls(&snapshot.to_text()), &dir);
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            forgetting.await;
+            let _ = this.update(cx, |this, cx| {
+                this.web.paused = false;
+                this.start_web_loads(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Called after every change to the text: finds again whether the document has images, at
+    /// once in a short document (or a new one), once typing pauses in a long one.
+    fn images_text_changed(&mut self, new_document: bool, cx: &mut Context<Self>) {
+        let buffer = self.editor.buffer();
+        if buffer.len() <= IMAGE_SCAN_NOW_BYTES {
+            self.image_scan = None;
+            let summary = ImageSummary::of(&buffer.text_for_range(ByteOffset(0)..buffer.end()));
+            self.set_image_summary(summary, cx);
+            return;
+        }
+        let snapshot = buffer.snapshot();
+        if new_document {
+            self.set_image_summary(ImageSummary::default(), cx);
+        }
+        let delay = if new_document {
+            Duration::ZERO
+        } else {
+            IMAGE_SCAN_DELAY
+        };
+        self.image_scan = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let summary = cx
+                .background_spawn(async move { ImageSummary::of(&snapshot.to_text()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.image_scan = None;
+                this.set_image_summary(summary, cx);
+            });
+        }));
+    }
+
+    fn set_image_summary(&mut self, summary: ImageSummary, cx: &mut Context<Self>) {
+        if summary != self.image_summary {
+            self.image_summary = summary;
+            cx.notify();
+        }
+    }
+
+    /// The local images painted in the last frame, in window coordinates, with their files.
     #[cfg(feature = "test-support")]
-    pub fn painted_images(&self) -> &[(Bounds<Pixels>, PathBuf)] {
-        &self.painted_images
+    pub fn painted_images(&self) -> Vec<(Bounds<Pixels>, PathBuf)> {
+        self.painted_images
+            .iter()
+            .filter_map(|(bounds, source)| match source {
+                ImageSource::File(path) => Some((*bounds, path.to_path_buf())),
+                ImageSource::Web(_) => None,
+            })
+            .collect()
+    }
+
+    /// The images from the web painted in the last frame, in window coordinates, with their URLs.
+    #[cfg(feature = "test-support")]
+    pub fn painted_web_images(&self) -> Vec<(Bounds<Pixels>, String)> {
+        self.painted_images
+            .iter()
+            .filter_map(|(bounds, source)| match source {
+                ImageSource::Web(url) => Some((*bounds, url.to_string())),
+                ImageSource::File(_) => None,
+            })
+            .collect()
     }
 
     /// Bytes of decoded images kept, for tests.
@@ -674,6 +943,7 @@ impl EditorView {
             cx.emit(EditorEvent::Changed);
             self.find_text_changed(false, cx);
             self.spell_text_changed(false, cx);
+            self.images_text_changed(false, cx);
         }
         self.autoscroll = Some(Autoscroll::Cursor);
         self.selection_changed(cx);
@@ -870,6 +1140,7 @@ impl EditorView {
                     store: &mut self.images,
                     dir: self.document_dir.as_deref(),
                     scale: self.scale_factor,
+                    mode: self.image_mode,
                 }),
             },
             cache: &mut self.layouts,
@@ -923,8 +1194,11 @@ impl EditorView {
         if hit.position.y < px(0.) || hit.position.y >= layout.height() {
             return None;
         }
-        if let Some(path) = layout.image_at(hit.position) {
-            return Some(LinkTarget::Image(path.to_path_buf()));
+        match layout.image_at(hit.position) {
+            Some(ImageSource::File(path)) => return Some(LinkTarget::Image(path.to_path_buf())),
+            // An image from the web opens in the browser, as its link would.
+            Some(ImageSource::Web(url)) => return Some(LinkTarget::Url(url.to_string())),
+            None => {}
         }
         let column = layout.column_under(layout.row_at(hit.position.y), hit.position.x)?;
         let offset = self.offset(hit.line, column);

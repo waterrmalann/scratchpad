@@ -13,6 +13,11 @@ chrono.workspace = true
 dirs.workspace = true
 gpui.workspace = true
 image.workspace = true
+# Images from the web (ADR 0200): checking that an SVG refers to nothing outside itself, and the
+# disk cache's records. Already in the tree through GPUI.
+roxmltree = "0.21"
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
@@ -20,6 +25,9 @@ tracing-subscriber.workspace = true
 # The Windows backend needs no features; `gpui_platform` turns on GPUI's manifest (DPI awareness,
 # common controls) itself.
 gpui_platform.workspace = true
+# WinHTTP fetches images from the web (ADR 0200). Already in the tree through GPUI and the spell
+# checker; the feature adds bindings, not crates.
+windows = { version = "0.61", features = ["Win32_Networking_WinHttp"] }
 
 [target.'cfg(not(windows))'.dependencies]
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
@@ -31,8 +39,6 @@ test-support = []
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 scratchpad = { path = ".", features = ["test-support"] }
-# Reads GPUI's dump of the accessibility tree (ADR 0196).
-serde_json.workspace = true
 tempfile.workspace = true
 
 # Embeds the icon and version info (build.rs). Chosen over writing `.rc` files by hand because it

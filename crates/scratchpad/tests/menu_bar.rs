@@ -122,7 +122,19 @@ fn each_menu_lists_its_commands_with_the_keys_from_the_keymap(cx: &mut TestAppCo
             "Markdown Extensions",
             "Source mode Ctrl+/",
             "Folding",
+            "Images",
             "Sidebar Ctrl+\\"
+        ]
+    );
+    hover("menu-item:Images", cx);
+    assert_eq!(
+        labels(&root, true, cx),
+        [
+            "Default (Local)",
+            "None",
+            "Local",
+            "Networked",
+            "Reload images"
         ]
     );
     hover("menu-item:Folding", cx);

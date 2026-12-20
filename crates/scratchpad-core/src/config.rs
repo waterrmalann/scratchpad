@@ -1,5 +1,6 @@
 //! The small application configuration file (PLAN §32-33).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,41 @@ pub enum ThemePreference {
     System,
     Light,
     Dark,
+}
+
+/// Which images a document shows (ADR 0200).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageMode {
+    /// None: every image is a link.
+    None,
+    /// Images of local files; images from the web are links.
+    #[default]
+    Local,
+    /// Images of local files and from the web.
+    Networked,
+}
+
+impl ImageMode {
+    pub const ALL: [ImageMode; 3] = [ImageMode::None, ImageMode::Local, ImageMode::Networked];
+
+    /// As the settings and the status bar name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageMode::None => "None",
+            ImageMode::Local => "Local",
+            ImageMode::Networked => "Networked",
+        }
+    }
+
+    /// The menus' item for following the setting, while the setting is this mode.
+    pub fn default_label(self) -> &'static str {
+        match self {
+            ImageMode::None => "Default (None)",
+            ImageMode::Local => "Default (Local)",
+            ImageMode::Networked => "Default (Networked)",
+        }
+    }
 }
 
 /// Window geometry in logical pixels. Not validated: the app should clamp it to the available
@@ -107,6 +143,14 @@ pub struct Config {
     /// does not offer them at startup again (ADR 0191). File > Import from Notepad still does.
     #[serde(deserialize_with = "or_default")]
     pub notepad_import_offered: bool,
+    /// Which images documents show unless they have their own choice (Settings > Images,
+    /// ADR 0200); `None` is [`ImageMode::Local`].
+    #[serde(deserialize_with = "or_default")]
+    pub images: Option<ImageMode>,
+    /// The documents that have their own choice (the status bar's Images menu), by path: notes,
+    /// whose entry moves when they are renamed, and other files.
+    #[serde(deserialize_with = "document_images")]
+    pub document_images: BTreeMap<PathBuf, ImageMode>,
 }
 
 impl Config {
@@ -169,6 +213,24 @@ pub fn default_notes_dir() -> PathBuf {
         .or_else(|| dirs::home_dir().map(|home| home.join("Documents")))
         .unwrap_or_default()
         .join(APP_DIR_NAME)
+}
+
+/// Deserializes [`Config::document_images`] entry by entry: an entry that a later version wrote
+/// with a mode this one does not know is left out, rather than all of them.
+fn document_images<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<PathBuf, ImageMode>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let serde_json::Value::Object(entries) = serde_json::Value::deserialize(deserializer)? else {
+        tracing::warn!("ignoring invalid config value");
+        return Ok(BTreeMap::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|(path, mode)| Some((PathBuf::from(path), ImageMode::deserialize(mode).ok()?)))
+        .collect())
 }
 
 /// Deserializes a field, substituting its default (and logging) instead of failing the whole

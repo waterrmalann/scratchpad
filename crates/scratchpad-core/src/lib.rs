@@ -13,7 +13,9 @@ mod search;
 mod store;
 mod watcher;
 
-pub use config::{Config, ThemePreference, WindowBounds, default_config_path, default_notes_dir};
+pub use config::{
+    Config, ImageMode, ThemePreference, WindowBounds, default_config_path, default_notes_dir,
+};
 pub use error::{Error, Result};
 pub use grouping::{DateGroup, NaiveDate, local_date};
 pub use naming::{UNTITLED, sanitize_file_stem, title_from_content};

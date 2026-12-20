@@ -1,6 +1,6 @@
 # 0198. Local images are shown inline in live preview
 Date: 2026-12-20
-Status: Accepted; amends ADR 0185
+Status: Accepted; amends ADR 0185; amended by 0200
 
 ## Context
 ADR 0185 styled `![alt](src)` as a link and left it at that: nothing fetched, decoded or shown.
@@ -37,6 +37,7 @@ of a line's height for scrolling, folding, hit testing and the caret to keep wor
   the normal size). 0.25 em of room above and below each image; corners rounded by 3 px.
 - **No setting.** Images are CommonMark, not one of the optional extensions of View > Markdown
   Extensions, and only local files are read, so there is no toggle; source mode shows the text.
+  (ADR 0200 adds one: a document shows no images, local ones, or also those from the web.)
 - **Layout.** A line's `LineKey` carries the images it shows (`LineImages`: each image's columns,
   file and decoded picture, compared by identity, and whether they replace the text), so a line is
   shaped again only when one of its images loads, changes or the reveal around it changes. The line's

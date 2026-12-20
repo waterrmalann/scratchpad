@@ -23,8 +23,9 @@ use crate::actions::editor::{
     UnfoldAll, UnfoldSection,
 };
 use crate::actions::view::{
-    ResetZoom, ToggleAutoReplace, ToggleAutocorrect, ToggleSpellCheck, ToggleWordWrap, ZoomIn,
-    ZoomOut, markdown_toggles,
+    ImagesDefault, ImagesLocal, ImagesNetworked, ImagesNone, ReloadImages, ResetZoom,
+    ToggleAutoReplace, ToggleAutocorrect, ToggleSpellCheck, ToggleWordWrap, ZoomIn, ZoomOut,
+    markdown_toggles,
 };
 use crate::actions::{
     ImportFromNotepad, NewNote, OpenFile, OpenSettings, Quit, SaveAs, SaveNote, ToggleSidebar,
@@ -40,6 +41,7 @@ use crate::menu::{
 };
 use crate::theme::{ActiveTheme, Theme};
 use crate::{settings, spelling};
+use scratchpad_core::ImageMode;
 
 actions!(
     menu_bar,
@@ -339,11 +341,53 @@ impl MenuBar {
                     ];
                     submenu("Folding", entries).into()
                 },
+                submenu("Images", self.image_entries(cx)).into(),
                 item("Sidebar", ToggleSidebar)
                     .checked(self.sidebar_shown)
                     .into(),
             ],
         }
+    }
+
+    /// View > Images: which images the open document shows (ADR 0200), as the status bar's
+    /// Images menu offers it, for the keyboard.
+    fn image_entries(&self, cx: &App) -> Vec<Entry> {
+        let editor = self.editor.read(cx);
+        let (choice, mode) = (editor.image_choice(), editor.image_mode());
+        let markdown = editor.is_markdown();
+        let mut entries = vec![
+            item(
+                settings::default_image_mode(cx).default_label(),
+                ImagesDefault,
+            )
+            .checked(choice.is_none())
+            .enabled(markdown)
+            .into(),
+            item("None", ImagesNone)
+                .checked(choice == Some(ImageMode::None))
+                .enabled(markdown)
+                .into(),
+            item("Local", ImagesLocal)
+                .checked(choice == Some(ImageMode::Local))
+                .enabled(markdown)
+                .into(),
+        ];
+        if crate::web_images::AVAILABLE {
+            entries.push(
+                item("Networked", ImagesNetworked)
+                    .checked(choice == Some(ImageMode::Networked))
+                    .enabled(markdown)
+                    .into(),
+            );
+        }
+        entries.push(Entry::Separator);
+        let web = editor.image_summary().web;
+        entries.push(
+            item("Reload images", ReloadImages)
+                .enabled(markdown && mode == ImageMode::Networked && web)
+                .into(),
+        );
+        entries
     }
 
     /// The key bound to the item's action where the note has focus (window-wide keys work there

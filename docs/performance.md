@@ -193,7 +193,9 @@ images shown inline (ADR 0198) add 1.07 MB (11,207,680 → 12,275,200 bytes, 202
 decoders GPUI already depended on, no longer dropped by the linker. Decoding only PNG, JPEG, GIF,
 WebP, BMP and ICO, each by its own decoder rather than through GPUI's `Image::to_image_data` (which
 links every format the `image` crate is built with), takes 296 KB of that back (12,397,056 →
-12,093,952 bytes, 2026-12-20). Regular expressions in find and
+12,093,952 bytes, 2026-12-20). Images from the web (ADR 0200) add 179 KB (12,093,952 → 12,277,248
+bytes, 2026-12-20): WinHTTP bindings, the disk cache, the SVG check and the status bar menu; URLs are
+parsed by our own code because the `url` crate's international domain names cost another 202 KB. Regular expressions in find and
 replace (ADR 0197) add 34 KB (11,207,680 → 11,242,496 bytes measured without ADR 0198, 2026-12-20):
 they use the engine GPUI already links. Screen-reader support (ADR 0196) adds 86.5 KB (12,308,480 →
 12,397,056 bytes, both on b98e6cf, 2026-12-20): our roles, labels and text runs; AccessKit was

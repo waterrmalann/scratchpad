@@ -426,7 +426,7 @@ impl EditorView {
                 .flat_map(|(layout, origin)| {
                     layout
                         .images()
-                        .map(|(bounds, path)| (bounds + *origin, path.to_path_buf()))
+                        .map(|(bounds, source)| (bounds + *origin, source.clone()))
                 })
                 .collect();
         }

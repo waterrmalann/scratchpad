@@ -47,6 +47,9 @@ pub struct Storage {
     pub watch: bool,
     /// Which files are too large to edit (ADR 0193).
     pub file_limits: FileLimits,
+    /// The folder images fetched from the web are kept in (ADR 0200). `None` keeps them in
+    /// memory for this run only.
+    pub image_cache_dir: Option<PathBuf>,
 }
 
 /// Entry point used by `main`: starts the platform event loop and opens the main window.
@@ -72,6 +75,10 @@ pub fn run() {
             Some(dir) => Some(PathBuf::from(dir)),
             None if config_dir.is_some() => None,
             None => default_notepad_tab_dir(),
+        },
+        image_cache_dir: match &config_dir {
+            Some(dir) => Some(dir.join("image-cache")),
+            None => dirs::data_local_dir().map(|dir| dir.join("Scratchpad").join("image-cache")),
         },
         recovery_dir: match config_dir {
             Some(dir) => Some(dir.join("recovery")),
@@ -185,6 +192,7 @@ pub fn open_main_window(
     theme::set_mode(settings::theme_mode(config.theme), cx);
     let (display_id, window_bounds) = window_bounds(config.window, cx);
     settings::init(config, storage.config_path.clone(), cx);
+    crate::web_images::init(storage.image_cache_dir.clone(), cx);
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
         display_id,

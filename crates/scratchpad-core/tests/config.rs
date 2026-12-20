@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use common::file_names;
-use scratchpad_core::{Config, ThemePreference, WindowBounds};
+use scratchpad_core::{Config, ImageMode, ThemePreference, WindowBounds};
 
 fn config_with(json: &[u8]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -57,6 +57,12 @@ fn save_and_load_round_trip_every_field() {
         markdown_math: Some(true),
         markdown_emoji_shortcodes: None,
         notepad_import_offered: true,
+        images: Some(ImageMode::Networked),
+        document_images: [
+            (dir.path().join("Trip.md"), ImageMode::None),
+            (dir.path().join("photos.txt"), ImageMode::Networked),
+        ]
+        .into(),
     };
 
     config.save(&path).unwrap();
@@ -108,6 +114,8 @@ fn loads_the_documented_file_format() {
             "markdown_math": true,
             "markdown_emoji_shortcodes": 1,
             "notepad_import_offered": true,
+            "images": "none",
+            "document_images": {"C:/Notes/Trip.md": "networked", "C:/Notes/Bad.md": "sideways"},
             "from_the_future": [1, 2, 3]
         }"#,
     );
@@ -146,6 +154,9 @@ fn loads_the_documented_file_format() {
             markdown_math: Some(true),
             markdown_emoji_shortcodes: None,
             notepad_import_offered: true,
+            images: Some(ImageMode::None),
+            // An entry with a mode this version does not know is left out.
+            document_images: [("C:/Notes/Trip.md".into(), ImageMode::Networked)].into(),
         }
     );
 }

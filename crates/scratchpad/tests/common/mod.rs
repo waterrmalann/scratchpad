@@ -77,6 +77,7 @@ pub fn storage(notes_dir: &Path, data_dir: &Path) -> Storage {
         notepad_tab_dir: None,
         watch: false,
         file_limits: Default::default(),
+        image_cache_dir: Some(data_dir.join("image-cache")),
     }
 }
 

@@ -1,9 +1,10 @@
-//! The settings (PLAN §33, §35): a small panel over the window with the only two things worth
-//! choosing, the theme and the notes folder. See ADR 0080.
+//! The settings (PLAN §33, §35): a small panel over the window with the few things worth
+//! choosing: the theme, which images documents show (ADR 0200) and the notes folder. See
+//! ADR 0080.
 //!
 //! Ctrl+, opens it; Escape, the close button or a click outside closes it, as does focus
 //! leaving it. Tab and Shift+Tab move between its controls, Enter and Space press the focused
-//! button, and the arrow keys switch the theme while the theme control has focus.
+//! button, and the arrow keys switch the theme or the images while their control has focus.
 
 use std::path::PathBuf;
 
@@ -13,10 +14,12 @@ use gpui::{
     prelude::*, px,
 };
 
+use scratchpad_core::ImageMode;
+
 use crate::a11y::A11yExt;
 use crate::notes::Notes;
-use crate::settings;
 use crate::theme::{ActiveTheme, Theme, ThemeMode, typography};
+use crate::{settings, web_images};
 
 actions!(
     settings_panel,
@@ -31,12 +34,17 @@ actions!(
         PreviousTheme,
         /// Choose the theme right of the current one.
         NextTheme,
+        /// Choose the image mode left of the current one.
+        PreviousImageMode,
+        /// Choose the image mode right of the current one.
+        NextImageMode,
     ]
 );
 
 pub fn key_bindings() -> Vec<KeyBinding> {
     let panel = Some("SettingsPanel");
     let theme_picker = Some("ThemePicker");
+    let image_picker = Some("ImagePicker");
     vec![
         KeyBinding::new("escape", CloseSettings, panel),
         KeyBinding::new("tab", FocusNextControl, panel),
@@ -45,7 +53,20 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("up", PreviousTheme, theme_picker),
         KeyBinding::new("right", NextTheme, theme_picker),
         KeyBinding::new("down", NextTheme, theme_picker),
+        KeyBinding::new("left", PreviousImageMode, image_picker),
+        KeyBinding::new("up", PreviousImageMode, image_picker),
+        KeyBinding::new("right", NextImageMode, image_picker),
+        KeyBinding::new("down", NextImageMode, image_picker),
     ]
+}
+
+/// The image modes Settings > Images offers: Networked only where images can be fetched.
+fn image_modes() -> &'static [ImageMode] {
+    if web_images::AVAILABLE {
+        &ImageMode::ALL
+    } else {
+        &ImageMode::ALL[..2]
+    }
 }
 
 const THEMES: [(ThemeMode, &str); 3] = [
@@ -53,6 +74,9 @@ const THEMES: [(ThemeMode, &str); 3] = [
     (ThemeMode::Light, "Light"),
     (ThemeMode::Dark, "Dark"),
 ];
+
+/// Under Settings > Images.
+const IMAGES_HINT: &str = "For documents without their own choice in the status bar. Networked also fetches images from the web.";
 
 /// Segoe MDL2 Assets "ChromeClose"; a plain cross elsewhere.
 const CLOSE_ICON: &str = if cfg!(windows) {
@@ -75,6 +99,8 @@ pub enum SettingsPanelEvent {
     Close,
     /// The user picked this folder for their notes.
     NotesFolderPicked(PathBuf),
+    /// The user chose which images documents show by default.
+    ImagesChanged,
 }
 
 pub struct SettingsPanel {
@@ -83,6 +109,7 @@ pub struct SettingsPanel {
     notes_dir_overridden: bool,
     focus_handle: FocusHandle,
     theme_focus: FocusHandle,
+    images_focus: FocusHandle,
     change_folder_focus: FocusHandle,
     open_folder_focus: FocusHandle,
     close_focus: FocusHandle,
@@ -106,6 +133,7 @@ impl SettingsPanel {
             notes_dir_overridden,
             focus_handle: cx.focus_handle(),
             theme_focus: cx.focus_handle(),
+            images_focus: cx.focus_handle(),
             change_folder_focus: cx.focus_handle(),
             open_folder_focus: cx.focus_handle(),
             close_focus: cx.focus_handle(),
@@ -117,7 +145,7 @@ impl SettingsPanel {
 
     /// The controls in Tab order. "Change…" is left out while it is disabled.
     fn controls(&self) -> Vec<&FocusHandle> {
-        let mut controls = vec![&self.theme_focus];
+        let mut controls = vec![&self.theme_focus, &self.images_focus];
         if !self.notes_dir_overridden {
             controls.push(&self.change_folder_focus);
         }
@@ -162,6 +190,107 @@ impl SettingsPanel {
         step_theme(true, cx);
     }
 
+    fn previous_image_mode(
+        &mut self,
+        _: &PreviousImageMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_image_mode(false, cx);
+    }
+
+    fn next_image_mode(&mut self, _: &NextImageMode, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_image_mode(true, cx);
+    }
+
+    /// Picks the image mode next to the current one, wrapping around like a radio group.
+    fn step_image_mode(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let modes = image_modes();
+        let current = settings::default_image_mode(cx);
+        let ix = modes.iter().position(|mode| *mode == current).unwrap_or(0);
+        let count = modes.len();
+        let next = if forward {
+            (ix + 1) % count
+        } else {
+            (ix + count - 1) % count
+        };
+        self.set_image_mode(modes[next], cx);
+    }
+
+    fn set_image_mode(&mut self, mode: ImageMode, cx: &mut Context<Self>) {
+        settings::set_default_image_mode(mode, cx);
+        cx.emit(SettingsPanelEvent::ImagesChanged);
+        cx.notify();
+    }
+
+    fn render_image_picker(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
+        let current = settings::default_image_mode(cx);
+        let modes = image_modes();
+        let focused = self.images_focus.is_focused(window);
+        let segments = modes.iter().enumerate().map(|(ix, &mode)| {
+            let selected = mode == current;
+            let label = mode.label();
+            div()
+                .id(("image-mode", ix))
+                .debug_selector(move || format!("images:{label}"))
+                .role(Role::RadioButton)
+                .aria_label(label)
+                .aria_toggled(selected.into())
+                .aria_position_in_set(ix + 1)
+                .aria_size_of_set(modes.len())
+                .when(selected && focused, |segment| {
+                    segment.aria_active_descendant()
+                })
+                .px_3()
+                .py(px(3.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .map(|segment| {
+                    if selected {
+                        segment.bg(theme.selection).text_color(theme.foreground)
+                    } else {
+                        let hover = theme.foreground;
+                        segment
+                            .text_color(theme.muted)
+                            .hover(move |style| style.text_color(hover))
+                    }
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.set_image_mode(mode, cx)))
+                .child(label)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div().flex().child(
+                    div()
+                        .id("image-picker")
+                        .key_context("ImagePicker")
+                        .track_focus(&self.images_focus)
+                        .role(Role::RadioGroup)
+                        .aria_label("Images")
+                        .aria_description(IMAGES_HINT)
+                        .on_action(cx.listener(Self::previous_image_mode))
+                        .on_action(cx.listener(Self::next_image_mode))
+                        .flex()
+                        .flex_row()
+                        .gap(px(2.))
+                        .p(px(2.))
+                        .rounded_md()
+                        .border_1()
+                        .border_color(if self.images_focus.is_focused(window) {
+                            theme.accent
+                        } else {
+                            theme.border
+                        })
+                        .bg(theme.surface)
+                        .children(segments),
+                ),
+            )
+            .child(div().text_xs().text_color(theme.muted).child(IMAGES_HINT))
+    }
+
     fn change_folder(&mut self, cx: &mut Context<Self>) {
         if self.notes_dir_overridden {
             return;
@@ -179,6 +308,7 @@ impl SettingsPanel {
 
     fn render_theme_picker(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         let current = cx.theme_mode();
+        let focused = self.theme_focus.is_focused(window);
         let segments = THEMES.map(|(mode, label)| {
             let selected = mode == current;
             let position = THEMES.iter().position(|(m, _)| *m == mode).unwrap_or(0) + 1;
@@ -191,7 +321,10 @@ impl SettingsPanel {
                 .aria_toggled(selected.into())
                 .aria_position_in_set(position)
                 .aria_size_of_set(THEMES.len())
-                .when(selected, |segment| segment.aria_active_descendant())
+                // Read as focused while the group has the focus; only one node may claim it.
+                .when(selected && focused, |segment| {
+                    segment.aria_active_descendant()
+                })
                 .px_3()
                 .py(px(3.))
                 .rounded(px(4.))
@@ -476,6 +609,11 @@ impl Render for SettingsPanel {
                 "Theme",
                 &theme,
                 self.render_theme_picker(&theme, window, cx),
+            ))
+            .child(section(
+                "Images",
+                &theme,
+                self.render_image_picker(&theme, window, cx),
             ))
             .child(section(
                 "Notes folder",

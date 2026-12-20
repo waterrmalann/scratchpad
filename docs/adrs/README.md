@@ -77,7 +77,7 @@ with every new ADR.
 | [0170](0170-spell-checking-with-the-system-checker.md) | Spell checking with the system's checker | Accepted; amends 0001 and 0150; amended by 0175, 0180, 0190 |
 | [0175](0175-the-notes-context-menu.md) | The note's context menu, with the spelling corrections in it | Accepted; amends 0150 and 0170 |
 | [0180](0180-typed-replacements.md) | Typed sequences become symbols, and Backspace takes them back | Accepted; amends 0044, 0150 and 0170; amended by 0190 |
-| [0185](0185-optional-markdown-syntax-and-images.md) | Optional Markdown syntax (callouts, superscript, subscript, heading IDs); images styled as links | Accepted; amends 0040 and 0150; amended by 0188, 0190, 0198 |
+| [0185](0185-optional-markdown-syntax-and-images.md) | Optional Markdown syntax (callouts, superscript, subscript, heading IDs); images styled as links | Accepted; amends 0040 and 0150; amended by 0188, 0190, 0198, 0200 |
 | [0186](0186-tables.md) | GFM tables: decorations, table-wide reveal and an aligned grid | Accepted; amends 0040, 0041 and 0042 |
 | [0187](0187-bare-addresses-are-links.md) | Bare web and e-mail addresses are links, found in text without changing it | Accepted; amends 0040 and 0041; amended by 0190 |
 | [0188](0188-wikilinks-to-pages-in-the-same-folder.md) | Wikilinks to pages in the same folder | Accepted; amends 0072 and 0185; amended by 0190 |
@@ -89,5 +89,6 @@ with every new ADR.
 | [0195](0195-gpui-0-3-and-no-font-warm-up.md) | GPUI 0.3: one Direct3D device, and no font warm-up | Accepted; amends 0110 |
 | [0196](0196-screen-reader-support.md) | Screen readers read the window through UI Automation; the note exposes the lines around the view | Accepted |
 | [0197](0197-regular-expressions-in-find-and-replace.md) | Regular expressions in find and replace, line by line or across lines as in VS Code | Accepted; amends 0100 and 0140 |
-| [0198](0198-local-images-shown-inline.md) | Local images are shown inline in live preview | Accepted; amends 0185 |
+| [0198](0198-local-images-shown-inline.md) | Local images are shown inline in live preview | Accepted; amends 0185; amended by 0200 |
 | [0199](0199-unicode-line-breaks-and-word-boundaries.md) | Unicode line breaks (UAX #14) and word and grapheme boundaries (UAX #29) from ICU4X | Accepted; amends 0002, 0004, 0031 and 0052 |
+| [0200](0200-images-from-the-web-opt-in.md) | Images from the web, per document and opt-in: None, Local or Networked | Accepted; amends 0185 and 0198 |

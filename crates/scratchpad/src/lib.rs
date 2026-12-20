@@ -38,6 +38,7 @@ pub mod status_bar;
 pub mod text_input;
 pub mod theme;
 pub mod toast;
+mod web_images;
 
 pub use app::{Storage, init, open_file_argument, open_main_window, run};
 pub use app_window::AppWindow;

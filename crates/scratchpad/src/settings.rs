@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{App, Global, Task};
-use scratchpad_core::{Config, ThemePreference};
+use scratchpad_core::{Config, ImageMode, ThemePreference};
 use scratchpad_editor::markdown::{MarkdownOption, MarkdownOptions};
 
 use crate::theme::{self, ActiveTheme, ThemeMode};
@@ -52,6 +52,26 @@ pub fn recent_files(cx: &App) -> Vec<PathBuf> {
     cx.try_global::<Settings>()
         .map(|settings| settings.config.recent_files.clone())
         .unwrap_or_default()
+}
+
+/// Which images documents show unless they have their own choice (ADR 0200).
+pub fn default_image_mode(cx: &App) -> ImageMode {
+    cx.try_global::<Settings>()
+        .and_then(|settings| settings.config.images)
+        .unwrap_or_default()
+}
+
+/// Settings > Images: remembered only when it is not the default, Local.
+pub fn set_default_image_mode(mode: ImageMode, cx: &mut App) {
+    update(cx, |config| {
+        config.images = (mode != ImageMode::default()).then_some(mode)
+    });
+}
+
+/// The image mode the document at `path` was given, `None` if it follows the setting.
+pub fn document_image_mode(path: &Path, cx: &App) -> Option<ImageMode> {
+    cx.try_global::<Settings>()
+        .and_then(|settings| settings.config.document_images.get(path).copied())
 }
 
 /// The config file, if settings are kept between runs.

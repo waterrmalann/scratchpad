@@ -10,12 +10,13 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, Pixels,
     Subscription, Task, Window, div, prelude::*, px,
 };
-use scratchpad_core::{NoteStore, PAGE_EXTENSIONS, PageIndex, fold_case};
+use scratchpad_core::{ImageMode, NoteStore, PAGE_EXTENSIONS, PageIndex, fold_case};
 use scratchpad_editor::markdown::{MarkdownOption, wikilink_page};
 
 use crate::actions::view::{
-    ResetZoom, ToggleAutoReplace, ToggleAutocorrect, ToggleSpellCheck, ToggleWordWrap, ZoomIn,
-    ZoomOut, on_markdown_toggles,
+    ImagesDefault, ImagesLocal, ImagesNetworked, ImagesNone, ReloadImages, ResetZoom,
+    ToggleAutoReplace, ToggleAutocorrect, ToggleSpellCheck, ToggleWordWrap, ZoomIn, ZoomOut,
+    on_markdown_toggles,
 };
 use crate::actions::{
     CloseWindow, NewNote, OpenFile, OpenSettings, SaveAs, SaveNote, SearchNotes, ToggleSidebar,
@@ -27,7 +28,7 @@ use crate::editor_view::{Direction, EditorView, OpenPage};
 use crate::find_bar::{FindInNote, FindNext, FindPrevious, ReplaceInNote};
 use crate::go_to_line::GoToLine;
 use crate::menu_bar::{MenuBar, OpenEditMenu, OpenFileMenu, OpenViewMenu};
-use crate::notes::{Notes, NotesLocation, Selection, folder_name, same_file};
+use crate::notes::{DraftId, Notes, NotesEvent, NotesLocation, Selection, folder_name, same_file};
 use crate::session::Session;
 use crate::settings_panel::{SettingsPanel, SettingsPanelEvent};
 use crate::sidebar::{Sidebar, SidebarEvent};
@@ -123,6 +124,8 @@ pub struct AppWindow {
     notepad_tab_dir: Option<PathBuf>,
     /// Looking for, offering or importing Notepad's tabs.
     notepad_import: Option<Task<()>>,
+    /// The image mode chosen for the open new note, which it keeps when saved (ADR 0200).
+    draft_images: Option<(DraftId, ImageMode)>,
 }
 
 /// The settings panel while it is shown.
@@ -239,11 +242,38 @@ impl AppWindow {
             cx.subscribe(&editor, |this, _, OpenPage(page), cx| {
                 this.open_page(page.clone(), cx)
             }),
+            // A note's own image mode follows it when it is renamed (ADR 0200).
+            cx.subscribe(&notes, |this, _, event, cx| match event {
+                NotesEvent::OpenNote(_) | NotesEvent::OpenFile(_) | NotesEvent::OpenDraft(_) => {
+                    // Another document: a new note left behind keeps no choice.
+                    this.draft_images = None;
+                }
+                NotesEvent::Renamed { from, to } => settings::update(cx, |config| {
+                    if let Some(mode) = config.document_images.remove(from) {
+                        config.document_images.insert(to.clone(), mode);
+                    }
+                }),
+                NotesEvent::Deleted(path) => settings::update(cx, |config| {
+                    config.document_images.remove(path);
+                }),
+            }),
             cx.observe_in(&notes, window, |this, notes, window, cx| {
                 this.update_pages(false, cx);
                 this.update_document_dir(cx);
                 this.remember_pins(cx);
                 let selection = notes.read(cx).selection().clone();
+                // The new note was saved, and is the open note still: its image mode is the
+                // note's now.
+                if let Some((draft, mode)) = this.draft_images
+                    && selection != Selection::Draft(draft)
+                {
+                    this.draft_images = None;
+                    if let Selection::Note(path) = &selection {
+                        settings::update(cx, |config| {
+                            config.document_images.insert(path.clone(), mode);
+                        });
+                    }
+                }
                 this.show_file_name(&selection, window);
                 match selection {
                     Selection::Note(path) => settings::update(cx, |config| {
@@ -339,7 +369,54 @@ impl AppWindow {
             page_requests: 0,
             notepad_tab_dir: storage.notepad_tab_dir,
             notepad_import: None,
+            draft_images: None,
         }
+    }
+
+    // --- Images (ADR 0200) ---
+
+    /// The open document's own image mode, `None` while it follows the setting.
+    fn image_choice(&self, cx: &App) -> Option<ImageMode> {
+        match self.session.read(cx).document()? {
+            Ok(path) => settings::document_image_mode(path, cx),
+            Err(draft) => self
+                .draft_images
+                .filter(|(id, _)| *id == draft)
+                .map(|(_, mode)| mode),
+        }
+    }
+
+    /// Gives the open document its own image mode, or with `None` the setting's: the status
+    /// bar's Images menu and View > Images. Remembered for the document's file; a new note keeps
+    /// it when saved.
+    fn choose_images(&mut self, choice: Option<ImageMode>, cx: &mut Context<Self>) {
+        match self.session.read(cx).document() {
+            Some(Ok(path)) => {
+                let path = path.to_owned();
+                settings::update(cx, |config| match choice {
+                    Some(mode) => {
+                        config.document_images.insert(path, mode);
+                    }
+                    None => {
+                        config.document_images.remove(&path);
+                    }
+                });
+            }
+            Some(Err(draft)) => self.draft_images = choice.map(|mode| (draft, mode)),
+            // Still being read: it gets its mode when it is.
+            None => return,
+        }
+        self.apply_image_mode(cx);
+    }
+
+    /// Tells the editor which images the open document shows.
+    fn apply_image_mode(&self, cx: &mut Context<Self>) {
+        if self.session.read(cx).document().is_none() {
+            return;
+        }
+        let choice = self.image_choice(cx);
+        let default = settings::default_image_mode(cx);
+        self.update_editor(cx, |editor, cx| editor.set_image_mode(choice, default, cx));
     }
 
     /// Gives the editor the pages its wikilinks resolve against (ADR 0188): the notes model's
@@ -763,6 +840,7 @@ impl AppWindow {
                 SettingsPanelEvent::NotesFolderPicked(dir) => {
                     this.change_notes_folder(dir.clone(), window, cx)
                 }
+                SettingsPanelEvent::ImagesChanged => this.apply_image_mode(cx),
             }),
             // E.g. Ctrl+N or Ctrl+P while it is open: the panel goes and focus stays there.
             // Another window becoming active (such as the folder dialog, whose answer the
@@ -914,6 +992,19 @@ impl Render for AppWindow {
                 this.update_editor(cx, |editor, cx| {
                     editor.set_auto_replace(!editor.auto_replace(), cx)
                 })
+            }))
+            .on_action(cx.listener(|this, _: &ImagesDefault, _, cx| this.choose_images(None, cx)))
+            .on_action(cx.listener(|this, _: &ImagesNone, _, cx| {
+                this.choose_images(Some(ImageMode::None), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ImagesLocal, _, cx| {
+                this.choose_images(Some(ImageMode::Local), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ImagesNetworked, _, cx| {
+                this.choose_images(Some(ImageMode::Networked), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReloadImages, _, cx| {
+                this.update_editor(cx, |editor, cx| editor.reload_web_images(cx))
             }))
             .on_action(cx.listener(Self::open_file))
             .on_action(cx.listener(Self::save_as))
