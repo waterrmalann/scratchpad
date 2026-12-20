@@ -7,9 +7,9 @@ with every new ADR.
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-workspace-layout.md) | Three-crate workspace layout | Accepted; amended by 0170 |
-| [0002](0002-rope-buffer-and-byte-offsets.md) | Rope buffer with byte offsets as the canonical coordinate | Accepted |
+| [0002](0002-rope-buffer-and-byte-offsets.md) | Rope buffer with byte offsets as the canonical coordinate | Accepted; amended by 0199 |
 | [0003](0003-line-ending-normalization.md) | Normalize line endings to LF in the buffer | Accepted |
-| [0004](0004-selection-goal-and-word-motions.md) | Single selection, goal column and word motions | Accepted |
+| [0004](0004-selection-goal-and-word-motions.md) | Single selection, goal column and word motions | Accepted; amended by 0199 |
 | [0005](0005-undo-history-and-grouping.md) | Operation-based undo history and grouping rules | Accepted |
 | [0006](0006-in-document-search-matching.md) | Case-insensitive in-document search on original text | Accepted |
 | [0007](0007-editor-engine-benchmarks.md) | Editor engine benchmarks and budgets | Accepted |
@@ -22,7 +22,7 @@ with every new ADR.
 | [0021](0021-build-profiles.md) | Build profiles and panic strategy | Accepted |
 | [0022](0022-theme-and-typography.md) | Theme tokens and typography | Accepted |
 | [0030](0030-virtualized-editor-rendering.md) | Virtualized editor rendering with an anchor scroll position | Accepted; amended by 0132, 0194 |
-| [0031](0031-soft-wrapping-and-visual-navigation.md) | Soft wrapping and navigation by visual rows | Accepted; amended by 0126, 0130, 0132 |
+| [0031](0031-soft-wrapping-and-visual-navigation.md) | Soft wrapping and navigation by visual rows | Accepted; amended by 0126, 0130, 0132, 0199 |
 | [0032](0032-editor-input-clipboard-and-ime.md) | Editor input: keys, clipboard, IME and mouse | Accepted |
 | [0040](0040-markdown-decorations-with-pulldown-cmark.md) | Markdown decorations parsed with pulldown-cmark | Accepted; amended by 0185, 0186, 0187, 0190 |
 | [0041](0041-block-regions-and-incremental-markdown-parsing.md) | Block regions with lazy, incremental Markdown parsing | Accepted; amended by 0186, 0187, 0194 |
@@ -31,7 +31,7 @@ with every new ADR.
 | [0044](0044-conservative-bracket-pairing.md) | Conservative, stateless bracket and quote pairing | Accepted; amended by 0180 |
 | [0050](0050-notes-model-and-new-note-lifecycle.md) | Notes model, background listing and the new-note lifecycle | Accepted |
 | [0051](0051-sidebar-note-list.md) | Sidebar note list: uniform virtual rows and iCloud-style interactions | Accepted; amended by 0135, 0136 |
-| [0052](0052-single-line-text-input.md) | A minimal single-line text input | Accepted |
+| [0052](0052-single-line-text-input.md) | A minimal single-line text input | Accepted; amended by 0199 |
 | [0053](0053-sidebar-search.md) | Sidebar search runs in the background and only the latest query wins | Accepted |
 | [0054](0054-error-toasts.md) | File errors are shown as a transient toast | Accepted |
 | [0060](0060-open-note-session-and-ordered-file-queue.md) | The open note's session and one ordered queue for its file operations | Accepted |
@@ -89,3 +89,4 @@ with every new ADR.
 | [0195](0195-gpui-0-3-and-no-font-warm-up.md) | GPUI 0.3: one Direct3D device, and no font warm-up | Accepted; amends 0110 |
 | [0197](0197-regular-expressions-in-find-and-replace.md) | Regular expressions in find and replace, line by line or across lines as in VS Code | Accepted; amends 0100 and 0140 |
 | [0198](0198-local-images-shown-inline.md) | Local images are shown inline in live preview | Accepted; amends 0185 |
+| [0199](0199-unicode-line-breaks-and-word-boundaries.md) | Unicode line breaks (UAX #14) and word and grapheme boundaries (UAX #29) from ICU4X | Accepted; amends 0002, 0004, 0031 and 0052 |

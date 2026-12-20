@@ -10,6 +10,7 @@ mod motion;
 mod pairs;
 pub mod replacements;
 pub mod search;
+pub mod segmentation;
 mod selection;
 
 pub use buffer::{Buffer, LineEnding, ReadText, TextChange, TextSnapshot};

@@ -524,15 +524,24 @@ impl Backend for WordList {
 }
 
 /// The words of `text` with their byte offsets: runs of letters, with the apostrophes inside
-/// them ("don't"), as Unicode word boundaries find them. Runs without spaces that hold `@`,
-/// `/` or `\` (addresses and paths) have no words.
+/// them ("don't"), as Unicode word boundaries (UAX #29, ICU4X's rule-based segmenter, ADR 0199)
+/// find them. Runs without spaces that hold `@`, `/` or `\` (addresses and paths) have no words.
 pub(crate) fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    use unicode_segmentation::UnicodeSegmentation;
+    use icu_segmenter::WordSegmenter;
+    use icu_segmenter::options::WordBreakInvariantOptions;
+    let segmenter =
+        WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
     tokens(text)
         .filter(|(_, token)| plain_token(token))
-        .flat_map(|(at, token)| {
-            token
-                .split_word_bound_indices()
+        .flat_map(move |(at, token)| {
+            let mut boundaries = segmenter.segment_str(token);
+            let mut start = boundaries.next().unwrap_or(0);
+            boundaries
+                .map(move |end| {
+                    let segment = (start, &token[start..end]);
+                    start = end;
+                    segment
+                })
                 .filter_map(move |(start, word)| {
                     let trimmed = word.trim_matches(|c| matches!(c, '\'' | '\u{2019}'));
                     let start = at + start + word.find(trimmed).unwrap_or(0);

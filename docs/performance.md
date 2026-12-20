@@ -154,14 +154,30 @@ before → after: 1 MB of prose 12.6 → 13.0 ms, the mixed 1 MB document 31.0 �
 keystrokes in 10 MB 36 → 38 µs, styling 50 lines 29 → 30 µs. With every option on, 1 MB dense with
 highlights, math and shortcodes parses in 30.4 ms and 50 such lines style in 95 µs.
 
-## Binary
+## Unicode segmentation (ADR 0199)
+
+Wrapping by UAX #14 and cursor motion by UAX #29 (ICU4X), release, 2026-12-20, before -> after.
+`wrap_timings` in `crates/scratchpad/src/editor_view/geometry.rs` (glyphs 10 px wide, wrapped at
+680 px) and `cargo bench -p scratchpad-editor -- motion_1MB_line`:
+
+| Work on the UI thread | Before | After |
+| --- | --- | --- |
+| Wrap a 396-byte paragraph (the line being typed in) | 14 µs | 15 µs |
+| Wrap one 1 MB line | 69 ms | 33 ms |
+| Wrap every line of a 10 MB note (only visible lines are ever laid out) | 445 ms | 328 ms |
+| The same with word wrap off | 442 ms | 1.1 ms |
+| Down from the end of a 1 MB line of ASCII / of flags | 61 / 16.6 ms | 30 / 23.0 ms |
+| Ctrl+Left across a 1 MB word of ASCII / of flags | 24 / 10.0 ms | 13 / 9.8 ms |
+
 
 `target/release/scratchpad.exe` is 8.0 MB (icon and version resource ~12 KB); the MSI is ~2.9 MB
 (release 1.0.0, measured 2026-11-11). The highlights, math and emoji shortcodes of ADR 0190 add
 113 KB (8,490,496 → 8,606,208 bytes): the shortcode table and the new code. GPUI 0.3 (ADR 0195)
 takes the executable from 8.8 to 11.2 MB (2026-12-16): regular expressions in GPUI's SVG renderer
 (~0.55 MB), `usvg`'s new text shaper (~0.5 MB), `jiff` (~0.25 MB), accessibility (~0.2 MB) and
-GPUI's own growth (~0.25 MB); the breakdown is in ADR 0195. The MSI was not re-measured. Local
+GPUI's own growth (~0.25 MB); the breakdown is in ADR 0195. The MSI was not re-measured. Unicode
+segmentation from ICU4X (ADR 0199) changed it by -5.5 KB (11,207,680 -> 11,202,048 bytes): its word
+and grapheme tables replace `unicode-segmentation` in our code and the hand-written wrapping rules. Local
 images shown inline (ADR 0198) add 1.07 MB (11,207,680 → 12,275,200 bytes, 2026-12-20): the image
 decoders GPUI already depended on, no longer dropped by the linker. Regular expressions in find and
 replace (ADR 0197) add 34 KB (11,207,680 → 11,242,496 bytes measured without ADR 0198, 2026-12-20):

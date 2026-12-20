@@ -43,7 +43,9 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "std", "tracing-log"] }
 trash = "5"
-unicode-segmentation = "1.13"
+# Unicode segmentation (ADR 0199), already in the tree through GPUI with these features: rule-based
+# data only, no dictionaries or LSTM models for complex scripts.
+icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

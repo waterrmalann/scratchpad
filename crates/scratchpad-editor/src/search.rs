@@ -9,7 +9,6 @@ use regex_automata::meta::{BuildError, Regex};
 use regex_automata::util::captures::Captures;
 use regex_automata::util::syntax;
 use regex_automata::{Anchored, Input, PatternID};
-use unicode_segmentation::GraphemeCursor;
 
 use crate::buffer::{TextChange, normalize_line_endings};
 use crate::coords::ByteOffset;
@@ -334,9 +333,7 @@ fn is_grapheme_boundary(text: &str, offset: usize) -> bool {
     {
         return true;
     }
-    GraphemeCursor::new(offset, text.len(), true)
-        .is_boundary(text, 0)
-        .unwrap_or(true)
+    crate::graphemes::is_boundary_in(text, offset)
 }
 
 /// The start of the line `offset` is on.

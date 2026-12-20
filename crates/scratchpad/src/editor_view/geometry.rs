@@ -3,10 +3,11 @@
 //! Every position here is a **byte column** within the line (the engine's `Point::column`); x values are
 //! pixels from the left edge of the row they are on.
 
+use std::iter::Peekable;
 use std::ops::Range;
 
 use gpui::{Pixels, px};
-use unicode_segmentation::UnicodeSegmentation;
+use scratchpad_editor::segmentation::{grapheme_boundaries, line_break_opportunities};
 
 /// Where a shaped glyph starts: the byte column of the text it renders and its x from the line start.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,9 +54,10 @@ pub(crate) struct LineGeometry {
 
 impl LineGeometry {
     /// Wraps `text` (one line, no line break) whose glyphs are `glyphs`, in column order, into rows
-    /// that start at their indent and end at `wrap_width`. Rows break after whitespace, around CJK
-    /// ideographs, and after a hyphen; a word longer than a row is broken at a grapheme boundary.
-    /// Trailing spaces may hang past the wrap width instead of starting a row of their own.
+    /// that start at their indent and end at `wrap_width`. Rows break where UAX #14 allows (after
+    /// spaces and hyphens, between CJK characters but not before their closing punctuation, ...);
+    /// a word longer than a row is broken at a grapheme boundary. Trailing spaces may hang past the
+    /// wrap width instead of starting a row of their own.
     pub fn new(
         text: &str,
         glyphs: Vec<Glyph>,
@@ -295,20 +297,20 @@ fn wrap(
     wrap_width: Pixels,
     indents: Indents,
 ) -> Vec<Row> {
-    // Collected once per line: asking `GraphemeCursor` about each glyph separately rescans runs of
-    // regional indicators, which made a line of flags quadratic.
-    let graphemes: Vec<usize> = text.grapheme_indices(true).map(|(i, _)| i).collect();
-    // Shapers may report glyphs inside a cluster; a column that does not start a grapheme is never
-    // a break.
-    let starts_grapheme = |i: usize| {
-        let column = glyphs[i].column;
-        column != glyphs[i - 1].column && graphemes.binary_search(&column).is_ok()
-    };
     let mut rows = vec![Row {
         start: 0,
         start_x: px(0.),
         first_glyph: 0,
     }];
+    // Glyph x never exceeds the line width, so a line that fits is not segmented at all: word wrap
+    // off, and most lines of prose.
+    if width <= wrap_width - indents.first {
+        return rows;
+    }
+    // Both walked forwards in step with the glyphs, which are in column order: no allocation, and
+    // a line of flags or combining marks costs no more than any other (UAX #29, UAX #14).
+    let mut graphemes = grapheme_boundaries(text).peekable();
+    let mut breaks = line_break_opportunities(text).peekable();
     // The last glyphs in the current row before which it may break by the wrapping rules, and at
     // all (for a word wider than the row). Tracking them as we go keeps wrapping linear even when a
     // row has no break opportunity at all.
@@ -316,9 +318,15 @@ fn wrap(
     let mut forced = None;
     for i in 0..glyphs.len() {
         let row = *rows.last().expect("rows start non-empty");
-        if i > row.first_glyph && starts_grapheme(i) {
+        // Shapers may report glyphs inside a cluster; a column that does not start a grapheme is
+        // never a break.
+        let column = glyphs[i].column;
+        if i > row.first_glyph && column != glyphs[i - 1].column && reaches(&mut graphemes, column)
+        {
             forced = Some(i);
-            if can_break_before(text, glyphs[i].column) {
+            // Spaces hang at the end of a row rather than start one. UAX #14 agrees, except
+            // after the rare chars it breaks after unconditionally (form feed, U+2028).
+            if reaches(&mut breaks, column) && !char_at(text, column).is_whitespace() {
                 candidate = Some(i);
             }
         }
@@ -330,7 +338,7 @@ fn wrap(
         };
         let overflows = right - row.start_x > wrap_width - indent
             && i > row.first_glyph
-            && !char_at(text, glyphs[i].column).is_whitespace();
+            && !char_at(text, column).is_whitespace();
         if !overflows {
             continue;
         }
@@ -347,71 +355,16 @@ fn wrap(
     rows
 }
 
-/// Whether a row may start at `column`, a grapheme boundary that is not the start of the line.
-fn can_break_before(text: &str, column: usize) -> bool {
-    let prev = text[..column].chars().next_back().unwrap_or(' ');
-    let next = char_at(text, column);
-    if next.is_whitespace() {
-        return false;
-    }
-    prev.is_whitespace()
-        || (prev == '-' && next.is_alphanumeric())
-        || ((is_cjk(prev) || is_cjk(next)) && !closes(next) && !opens(prev))
+/// Advances ascending `boundaries` to `column` and says whether `column` is one of them.
+fn reaches(boundaries: &mut Peekable<impl Iterator<Item = usize>>, column: usize) -> bool {
+    while boundaries.next_if(|&boundary| boundary < column).is_some() {}
+    boundaries.peek() == Some(&column)
 }
 
 fn char_at(text: &str, column: usize) -> char {
     text.get(column..)
         .and_then(|rest| rest.chars().next())
         .unwrap_or(' ')
-}
-
-/// Scripts written without spaces between words, where a row may break between any two characters.
-fn is_cjk(c: char) -> bool {
-    matches!(c,
-        '\u{1100}'..='\u{11FF}'
-        | '\u{2E80}'..='\u{303F}'
-        | '\u{3040}'..='\u{33FF}'
-        | '\u{3400}'..='\u{4DBF}'
-        | '\u{4E00}'..='\u{9FFF}'
-        | '\u{AC00}'..='\u{D7AF}'
-        | '\u{F900}'..='\u{FAFF}'
-        | '\u{FF00}'..='\u{FFEF}'
-        | '\u{20000}'..='\u{3FFFF}')
-}
-
-/// Punctuation that must not start a row.
-fn closes(c: char) -> bool {
-    matches!(
-        c,
-        '.' | ','
-            | ';'
-            | ':'
-            | '!'
-            | '?'
-            | ')'
-            | ']'
-            | '}'
-            | '、'
-            | '。'
-            | '，'
-            | '．'
-            | '！'
-            | '？'
-            | '：'
-            | '；'
-            | '）'
-            | '」'
-            | '』'
-            | '》'
-            | '〉'
-            | '】'
-            | 'ー'
-    )
-}
-
-/// Punctuation that must not end a row.
-fn opens(c: char) -> bool {
-    matches!(c, '(' | '[' | '{' | '（' | '「' | '『' | '《' | '〈' | '【')
 }
 
 #[cfg(test)]
@@ -530,6 +483,20 @@ mod tests {
     #[test]
     fn breaks_after_hyphens_inside_words() {
         assert_eq!(rows("well-known", 60.), ["well-", "known"]);
+    }
+
+    /// Where UAX #14 differs from the rules it replaced (ADR 0199).
+    #[test]
+    fn follows_uax_14_where_simpler_rules_did_not() {
+        // A no-break space keeps "10 km" together.
+        assert_eq!(
+            rows("go 10\u{a0}km now", 70.),
+            ["go ", "10\u{a0}km ", "now"]
+        );
+        // A hyphen before a digit is a minus sign, not a break.
+        assert_eq!(rows("ab x-5", 50.), ["ab ", "x-5"]);
+        // A row may end at a dash.
+        assert_eq!(rows("one\u{2014}two", 50.), ["one\u{2014}", "two"]);
     }
 
     #[test]
@@ -658,6 +625,48 @@ mod tests {
             unwrapped.row_glyphs_within(0, px(5_000_000.)..px(5_000_100.)),
             500_000..500_011
         );
+    }
+
+    /// Wrapping times for docs/performance.md, printed rather than asserted: `cargo test --release
+    /// -p scratchpad --lib -- --ignored wrap_timings --nocapture`.
+    #[test]
+    #[ignore = "a timing run, not a test"]
+    fn wrap_timings() {
+        use std::time::Instant;
+        let prose = "Wrapping follows the rules of UAX #14, well-known ones: après l'été, \
+            日本語の文章。 Numbers like 3.14 and (brackets) too. ";
+        let time = |name: &str, lines: &[String], wrap_width: f32| {
+            let laid_out: Vec<(Vec<Glyph>, Pixels)> = lines
+                .iter()
+                .map(|line| (glyphs(line), px(line.chars().count() as f32 * ADVANCE)))
+                .collect();
+            let mut best = f64::MAX;
+            let mut rows = 0;
+            for _ in 0..5 {
+                let start = Instant::now();
+                rows = 0;
+                for (line, (glyphs, width)) in lines.iter().zip(&laid_out) {
+                    rows += wrap(line, glyphs, *width, px(wrap_width), Indents::default()).len();
+                }
+                best = best.min(start.elapsed().as_secs_f64() * 1e3);
+            }
+            let bytes: usize = lines.iter().map(String::len).sum();
+            println!(
+                "{name}: {best:.3} ms for {bytes} bytes in {} lines, {rows} rows",
+                lines.len()
+            );
+        };
+        let paragraph = prose.repeat(3);
+        time(
+            "one 300-byte paragraph",
+            std::slice::from_ref(&paragraph),
+            680.,
+        );
+        let megabyte = prose.repeat(1_000_000 / prose.len());
+        time("one 1 MB line", std::slice::from_ref(&megabyte), 680.);
+        let note = vec![paragraph.clone(); 10_000_000 / paragraph.len()];
+        time("10 MB note, every line", &note, 680.);
+        time("10 MB note, no wrap", &note, f32::MAX);
     }
 
     #[test]

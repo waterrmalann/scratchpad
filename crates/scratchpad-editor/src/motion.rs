@@ -1,9 +1,11 @@
 //! Cursor motions over logical lines, grapheme clusters and words.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::buffer::Buffer;
 use crate::coords::ByteOffset;
+use crate::segmentation::{self, WordKind};
 use crate::selection::{Goal, Selection};
 
 /// A keyboard cursor motion. Vertical motions move by logical (unwrapped) lines; the view implements movement by
@@ -102,117 +104,85 @@ fn offset_at_grapheme_column(buffer: &Buffer, line: usize, column: usize) -> Byt
     ByteOffset(graphemes.offset())
 }
 
-/// Word motions treat runs of word characters, runs of punctuation and line breaks as stops, and skip
-/// whitespace. A grapheme cluster is classified by its first char, so combining marks stay with their base and
-/// emoji count as punctuation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CharClass {
-    LineBreak,
-    Whitespace,
-    Word,
-    Punctuation,
-}
-
-fn classify(c: char) -> CharClass {
-    if c == '\n' {
-        CharClass::LineBreak
-    } else if c.is_whitespace() {
-        CharClass::Whitespace
-    } else if c.is_alphanumeric() || c == '_' {
-        CharClass::Word
-    } else {
-        CharClass::Punctuation
-    }
-}
-
-/// The grapheme clusters after `offset`, nearest first: each one's class and the offset where it ends.
-fn classes_after(
-    buffer: &Buffer,
-    offset: ByteOffset,
-) -> impl Iterator<Item = (CharClass, ByteOffset)> {
-    let mut graphemes = buffer.graphemes(offset);
-    std::iter::from_fn(move || {
-        let class = classify(graphemes.char_after()?);
-        Some((class, ByteOffset(graphemes.next()?)))
-    })
-}
-
-/// The grapheme clusters before `offset`, nearest first: each one's class and the offset where it starts.
-fn classes_before(
-    buffer: &Buffer,
-    offset: ByteOffset,
-) -> impl Iterator<Item = (CharClass, ByteOffset)> {
-    let mut graphemes = buffer.graphemes(offset);
-    std::iter::from_fn(move || {
-        let start = graphemes.prev()?;
-        Some((classify(graphemes.char_after()?), ByteOffset(start)))
-    })
-}
-
-/// Ctrl+Right: skip whitespace, then the following run of one class. A line break is a stop of its own, so the
-/// cursor halts at the end of a line before moving onto the next one.
+/// Ctrl+Right: skip whitespace, then the following word or punctuation run (see
+/// [`word_runs`](crate::segmentation::word_runs)). A line break is a stop of its own, so the cursor
+/// halts at the end of a line before moving onto the next one.
 pub(crate) fn word_right(buffer: &Buffer, offset: ByteOffset) -> ByteOffset {
-    word_stop(offset, classes_after(buffer, offset))
+    let line_end = buffer.line_end(buffer.line_of(offset));
+    if offset == line_end {
+        return buffer.next_grapheme_boundary(offset);
+    }
+    let (start, text) = word_window(buffer, offset);
+    ByteOffset(start + segmentation::next_word_end(&text, offset.0 - start))
 }
 
 /// Ctrl+Left: the mirror image of [`word_right`].
 pub(crate) fn word_left(buffer: &Buffer, offset: ByteOffset) -> ByteOffset {
-    word_stop(offset, classes_before(buffer, offset))
-}
-
-fn word_stop(
-    offset: ByteOffset,
-    graphemes: impl Iterator<Item = (CharClass, ByteOffset)>,
-) -> ByteOffset {
-    let mut graphemes = graphemes.peekable();
-    let mut pos = offset;
-    let mut skipped_whitespace = false;
-    while let Some((_, next)) = graphemes.next_if(|&(class, _)| class == CharClass::Whitespace) {
-        pos = next;
-        skipped_whitespace = true;
+    let line_start = buffer.line_start(buffer.line_of(offset));
+    if offset == line_start {
+        return buffer.prev_grapheme_boundary(offset);
     }
-    match graphemes.next() {
-        None => pos,
-        Some((CharClass::LineBreak, _)) if skipped_whitespace => pos,
-        Some((CharClass::LineBreak, next)) => next,
-        Some((class, next)) => run_end(next, class, graphemes),
-    }
+    let (start, text) = word_window(buffer, offset);
+    ByteOffset(start + segmentation::previous_word_start(&text, offset.0 - start))
 }
 
-/// How far the run of `class` that `graphemes` continue from `pos` extends.
-fn run_end(
-    pos: ByteOffset,
-    class: CharClass,
-    graphemes: impl Iterator<Item = (CharClass, ByteOffset)>,
-) -> ByteOffset {
-    graphemes
-        .take_while(|&(c, _)| c == class)
-        .last()
-        .map_or(pos, |(_, end)| end)
-}
-
-/// The word around `offset` if word characters lie on both sides of it.
+/// The word around `offset` if `offset` is inside it, not at its edges.
 pub(crate) fn word_around(buffer: &Buffer, offset: ByteOffset) -> Option<Range<ByteOffset>> {
-    let is_word =
-        |grapheme: Option<(CharClass, ByteOffset)>| matches!(grapheme, Some((CharClass::Word, _)));
-    (is_word(classes_before(buffer, offset).next())
-        && is_word(classes_after(buffer, offset).next()))
-    .then(|| word_range_at(buffer, offset))
+    let (start, text) = word_window(buffer, offset);
+    let (run, kind) = segmentation::word_run_at(&text, offset.0 - start)?;
+    (kind == WordKind::Word && run.start + start < offset.0 && offset.0 < run.end + start)
+        .then(|| ByteOffset(start + run.start)..ByteOffset(start + run.end))
 }
 
-/// The run of same-class graphemes around `offset` (a word, a punctuation run or whitespace), preferring the
-/// grapheme after `offset`. Empty if `offset` is surrounded by line breaks or the document edges.
+/// The word, punctuation run or whitespace run at `offset` (double-click), preferring the one after
+/// `offset`. Empty if `offset` is surrounded by line breaks or the document edges.
 pub(crate) fn word_range_at(buffer: &Buffer, offset: ByteOffset) -> Range<ByteOffset> {
-    let not_line_break = |&(class, _): &(CharClass, ByteOffset)| class != CharClass::LineBreak;
-    let class = classes_after(buffer, offset)
-        .next()
-        .filter(not_line_break)
-        .or_else(|| classes_before(buffer, offset).next().filter(not_line_break));
-    let Some((class, _)) = class else {
-        return offset..offset;
-    };
-    run_end(offset, class, classes_before(buffer, offset))
-        ..run_end(offset, class, classes_after(buffer, offset))
+    let (start, text) = word_window(buffer, offset);
+    segmentation::word_run_at(&text, offset.0 - start).map_or(offset..offset, |(run, _)| {
+        ByteOffset(start + run.start)..ByteOffset(start + run.end)
+    })
+}
+
+/// The part of `offset`'s line that word motions and double-click read, and where it starts: from
+/// the start of a whitespace-separated token before `offset` (or the line start) to the end of one
+/// after it (or the line end).
+///
+/// UAX #29 finds the same words in it as in the whole line: whitespace followed by a char that is
+/// not a mark always starts a segment whatever came before, and the segments of a token never
+/// depend on what follows the whitespace after it. So a word motion in a 10 MB line of prose reads
+/// a few words; in a 10 MB line without spaces it reads the whole line, as walking it would.
+fn word_window(buffer: &Buffer, offset: ByteOffset) -> (usize, Cow<'_, str>) {
+    let line = buffer.line_of(offset);
+    let (line_start, line_end) = (buffer.line_start(line), buffer.line_end(line));
+
+    let before = buffer.slice(line_start..offset);
+    let mut start = offset.0;
+    let mut after: Option<char> = None;
+    for c in before.chars_at(before.len_chars()).reversed() {
+        if let Some(after) = after
+            && c.is_whitespace()
+            && !after.is_whitespace()
+            && segmentation::starts_word_segment(c, after)
+        {
+            break;
+        }
+        start -= c.len_utf8();
+        after = Some(c);
+    }
+
+    let mut end = offset.0;
+    let mut last: Option<char> = None;
+    for c in buffer.slice(offset..line_end).chars() {
+        if end > offset.0 && c.is_whitespace() && last.is_some_and(|last| !last.is_whitespace()) {
+            break;
+        }
+        end += c.len_utf8();
+        last = Some(c);
+    }
+    (
+        start,
+        buffer.text_for_range(ByteOffset(start)..ByteOffset(end)),
+    )
 }
 
 /// The whole line containing `offset`, including its line break.

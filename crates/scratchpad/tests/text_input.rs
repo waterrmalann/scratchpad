@@ -86,6 +86,21 @@ fn ctrl_arrows_move_and_select_by_word(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_keys_use_the_editors_words(cx: &mut TestAppContext) {
+    let (input, _, cx) = open_input(cx);
+    cx.simulate_input("it's notes.md");
+
+    // "it's" is one word; the full stop of a file name ends one, as in the editor.
+    cx.simulate_keystrokes("ctrl-backspace");
+    assert_eq!(text(&input, cx), "it's notes.");
+    cx.simulate_keystrokes("ctrl-backspace ctrl-backspace");
+    assert_eq!(text(&input, cx), "it's ");
+    cx.simulate_keystrokes("home ctrl-right");
+    cx.simulate_input("!");
+    assert_eq!(text(&input, cx), "it's! ");
+}
+
+#[gpui::test]
 fn windows_clipboard_keys_work_too(cx: &mut TestAppContext) {
     let (input, _, cx) = open_input(cx);
     cx.simulate_input("ab");

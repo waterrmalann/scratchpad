@@ -1,141 +1,277 @@
 //! Grapheme cluster boundaries over a rope.
 //!
-//! A rope stores text in chunks, and a grapheme cluster may straddle a chunk boundary, so [`Graphemes`] feeds
-//! `GraphemeCursor` chunk by chunk instead of materialising whole lines. That keeps cursor movement cheap even on a
-//! single 10 MB line.
-
-use std::borrow::Cow;
+//! ICU4X's segmenter (ADR 0199) runs forwards over one `&str`, so [`Graphemes`] segments a stretch
+//! of the rope around its offset, from a *safe point* before it to one after it. A boundary is a
+//! safe point if it is one whatever precedes it, so segmenting from there finds the same boundaries
+//! as segmenting the whole text. Stretches are short except across runs without safe points, which
+//! keeps cursor movement cheap even on a single 10 MB line; a stretch is copied only when it spans
+//! rope chunks.
 
 use ropey::Rope;
-use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
+
+use crate::segmentation::GRAPHEMES;
+
+/// Stretches reach at least about this far in the direction of travel, so that a walk one grapheme
+/// at a time segments each stretch once.
+const STRETCH: usize = 256;
 
 /// A position in a rope that steps from one grapheme cluster boundary to the next.
 ///
-/// Walks of many steps (word motions, grapheme columns) must reuse one `Graphemes`: its cursor remembers how many
-/// regional indicators precede it, which a fresh cursor can only learn by scanning back through the whole run of
-/// flags. A fresh cursor per step makes walking a long line of flags quadratic.
+/// Walks of many steps (word motions, grapheme columns) must reuse one `Graphemes`: it keeps the
+/// boundaries of the stretch it segmented. A fresh one per step makes walking a long run without
+/// safe points (a line of flags, a cluster of a million combining marks) quadratic.
 pub(crate) struct Graphemes<'a> {
     rope: &'a Rope,
-    cursor: GraphemeCursor,
-    /// The text fed to the cursor, which contains the cursor's offset or ends or starts at it: a rope chunk, or a
-    /// copy spanning two chunks (see [`Graphemes::cross_into_next_chunk`]).
-    chunk: Cow<'a, str>,
-    chunk_start: usize,
+    offset: usize,
+    /// Every boundary in a stretch of the rope, ascending; the first and last are safe points.
+    /// Empty until a step needs it.
+    boundaries: Vec<usize>,
+    /// The index of `offset` in `boundaries`, if it is there: steps from there need no search.
+    index: Option<usize>,
+    /// The stretch's text when it spans rope chunks.
+    copy: String,
 }
 
 impl<'a> Graphemes<'a> {
     /// `offset` must be a char boundary within the rope.
     pub fn at(rope: &'a Rope, offset: usize) -> Self {
-        let mut graphemes = Self {
+        Self {
             rope,
-            cursor: GraphemeCursor::new(offset, rope.len_bytes(), true),
-            chunk: Cow::Borrowed(""),
-            chunk_start: 0,
-        };
-        graphemes.load_chunk_containing(offset);
-        if offset > 0 && offset == graphemes.chunk_start {
-            graphemes.load_chunk_containing(offset - 1);
-            graphemes.cross_into_next_chunk();
+            offset,
+            boundaries: Vec::new(),
+            index: None,
+            copy: String::new(),
         }
-        graphemes
     }
 
     pub fn offset(&self) -> usize {
-        self.cursor.cur_cursor()
+        self.offset
     }
 
     pub fn is_boundary(&mut self) -> bool {
-        loop {
-            match self.cursor.is_boundary(&self.chunk, self.chunk_start) {
-                Ok(is_boundary) => return is_boundary,
-                Err(GraphemeIncomplete::PreContext(end)) => self.provide_context(end),
-                // Only pre-context is ever requested at a char boundary.
-                Err(_) => return false,
-            }
+        let offset = self.offset;
+        if !self.covers(|first, last| first <= offset && offset <= last) {
+            self.segment(
+                self.safe_point_at_or_before(offset),
+                self.safe_point_at_or_after(offset),
+            );
         }
+        self.index = self.boundaries.binary_search(&offset).ok();
+        self.index.is_some()
     }
 
     /// Moves to the next boundary and returns it; `None` at the end of the rope.
     pub fn next(&mut self) -> Option<usize> {
-        loop {
-            match self.cursor.next_boundary(&self.chunk, self.chunk_start) {
-                Ok(boundary) => return boundary,
-                Err(GraphemeIncomplete::PreContext(end)) => self.provide_context(end),
-                Err(GraphemeIncomplete::NextChunk) => self.cross_into_next_chunk(),
-                // The chunk always contains the cursor, so the offset cannot be invalid.
-                Err(_) => return None,
-            }
+        if let Some(i) = self.index
+            && let Some(&next) = self.boundaries.get(i + 1)
+        {
+            self.index = Some(i + 1);
+            self.offset = next;
+            return Some(next);
         }
+        let offset = self.offset;
+        if offset >= self.rope.len_bytes() {
+            return None;
+        }
+        if !self.covers(|first, last| first <= offset && offset < last) {
+            self.segment(
+                self.safe_point_at_or_before(offset),
+                self.safe_point_at_or_after(offset + STRETCH),
+            );
+        }
+        let i = self.boundaries.partition_point(|&b| b <= offset);
+        self.index = Some(i);
+        self.offset = self.boundaries[i];
+        Some(self.offset)
     }
 
     /// Moves to the previous boundary and returns it; `None` at the start of the rope.
     pub fn prev(&mut self) -> Option<usize> {
-        loop {
-            match self.cursor.prev_boundary(&self.chunk, self.chunk_start) {
-                Ok(boundary) => return boundary,
-                Err(GraphemeIncomplete::PreContext(end)) => self.provide_context(end),
-                Err(GraphemeIncomplete::PrevChunk) => {
-                    self.load_chunk_containing(self.chunk_start - 1)
-                }
-                Err(_) => return None,
-            }
+        if let Some(i) = self.index
+            && i > 0
+        {
+            self.index = Some(i - 1);
+            self.offset = self.boundaries[i - 1];
+            return Some(self.offset);
+        }
+        let offset = self.offset;
+        if offset == 0 {
+            return None;
+        }
+        if !self.covers(|first, last| first < offset && offset <= last) {
+            self.segment(
+                self.safe_point_at_or_before(offset.saturating_sub(STRETCH)),
+                self.safe_point_at_or_after(offset),
+            );
+        }
+        let i = self.boundaries.partition_point(|&b| b < offset) - 1;
+        self.index = Some(i);
+        self.offset = self.boundaries[i];
+        Some(self.offset)
+    }
+
+    fn covers(&self, test: impl Fn(usize, usize) -> bool) -> bool {
+        match (self.boundaries.first(), self.boundaries.last()) {
+            (Some(&first), Some(&last)) => test(first, last),
+            _ => false,
         }
     }
 
-    /// The char at the cursor, i.e. the first char of the cluster after it; `None` at the end of the rope.
-    pub fn char_after(&self) -> Option<char> {
-        let offset = self.offset();
-        offset
-            .checked_sub(self.chunk_start)
-            .and_then(|i| self.chunk.get(i..)?.chars().next())
-            .or_else(|| {
-                (offset < self.rope.len_bytes())
-                    .then(|| self.rope.char(self.rope.byte_to_char(offset)))
-            })
+    /// Segments the rope from `start` to `end`, both safe points.
+    fn segment(&mut self, start: usize, end: usize) {
+        let slice = self.rope.byte_slice(start..end);
+        let text = match slice.as_str() {
+            Some(text) => text,
+            None => {
+                self.copy.clear();
+                self.copy.extend(slice.chunks());
+                &self.copy
+            }
+        };
+        self.boundaries.clear();
+        self.index = None;
+        if text.is_ascii() {
+            // Every ASCII char is a cluster of its own, but CR LF is one: the common case, without
+            // the segmenter's table lookups.
+            let bytes = text.as_bytes();
+            self.boundaries.extend(
+                (0..=bytes.len())
+                    .filter(|&i| i == 0 || i == bytes.len() || bytes[i - 1..=i] != *b"\r\n")
+                    .map(|i| start + i),
+            );
+        } else {
+            self.boundaries
+                .extend(GRAPHEMES.segment_str(text).map(|boundary| start + boundary));
+        }
     }
 
-    fn load_chunk_containing(&mut self, byte: usize) {
-        let (chunk, chunk_start, _, _) = self.rope.chunk_at_byte(byte);
-        self.chunk = Cow::Borrowed(chunk);
-        self.chunk_start = chunk_start;
+    /// The char boundary at or before `byte`, at most the end of the rope.
+    fn floor_char(&self, byte: usize) -> usize {
+        let byte = byte.min(self.rope.len_bytes());
+        self.rope.char_to_byte(self.rope.byte_to_char(byte))
     }
 
-    /// Feeds the cursor the next rope chunk, prefixed with the last char of the current one, so that the cursor
-    /// never sits exactly at the start of the text it is given.
-    ///
-    /// There, `GraphemeCursor` (unicode-segmentation 1.13) asks for pre-context and then mishandles it: it counts
-    /// a regional indicator it had already counted, splitting flags, and it joins a prepended concatenation mark
-    /// (e.g. U+0600) to a following line break. The copy costs one chunk (about 1 KB) per chunk crossed.
-    fn cross_into_next_chunk(&mut self) {
-        let end = self.chunk_start + self.chunk.len();
-        let (next, _, _, _) = self.rope.chunk_at_byte(end);
-        let last_char = self.chunk.chars().next_back().map_or(0, char::len_utf8);
-        let mut text = String::with_capacity(last_char + next.len());
-        text.push_str(&self.chunk[self.chunk.len() - last_char..]);
-        text.push_str(next);
-        self.chunk = Cow::Owned(text);
-        self.chunk_start = end - last_char;
+    /// The last safe point at or before `offset`.
+    fn safe_point_at_or_before(&self, offset: usize) -> usize {
+        let offset = self.floor_char(offset);
+        let Some(mut after) = self.rope.get_char(self.rope.byte_to_char(offset)) else {
+            return offset;
+        };
+        let mut before = self
+            .rope
+            .chars_at(self.rope.byte_to_char(offset))
+            .reversed()
+            .peekable();
+        let mut point = offset;
+        while let Some(c) = before.next() {
+            if is_safe_point(before.peek().copied(), c, after) {
+                return point;
+            }
+            point -= c.len_utf8();
+            after = c;
+        }
+        0
     }
 
-    /// Provides the text ending at `context_end`, which need not be a chunk boundary.
-    fn provide_context(&mut self, context_end: usize) {
-        let (chunk, chunk_start, _, _) = self.rope.chunk_at_byte(context_end - 1);
-        self.cursor
-            .provide_context(&chunk[..context_end - chunk_start], chunk_start);
+    /// The first safe point at or after `offset` (rounded down to a char boundary).
+    fn safe_point_at_or_after(&self, offset: usize) -> usize {
+        let offset = self.floor_char(offset);
+        let char_index = self.rope.byte_to_char(offset);
+        let mut before = self.rope.chars_at(char_index).reversed();
+        let Some(mut last) = before.next() else {
+            return offset;
+        };
+        let mut before_last = before.next();
+        let mut point = offset;
+        for c in self.rope.chars_at(char_index) {
+            if is_safe_point(before_last, last, c) {
+                return point;
+            }
+            before_last = Some(last);
+            last = c;
+            point += c.len_utf8();
+        }
+        point
     }
+}
+
+/// Whether `offset`, a char boundary in `text`, is a grapheme boundary. Reads `text` only between
+/// the safe points around `offset`.
+pub(crate) fn is_boundary_in(text: &str, offset: usize) -> bool {
+    let Some(mut after) = text.get(offset..).and_then(|rest| rest.chars().next()) else {
+        return true;
+    };
+    let mut start = offset;
+    let mut before = text[..offset].chars().rev().peekable();
+    while let Some(c) = before.next() {
+        if is_safe_point(before.peek().copied(), c, after) {
+            break;
+        }
+        start -= c.len_utf8();
+        after = c;
+    }
+    if start == offset {
+        return true;
+    }
+    let mut back = text[..offset].chars().rev();
+    let (mut last, mut before_last) = (back.next().unwrap_or(' '), back.next());
+    let mut end = offset;
+    for c in text[offset..].chars() {
+        if end > offset && is_safe_point(before_last, last, c) {
+            break;
+        }
+        before_last = Some(last);
+        last = c;
+        end += c.len_utf8();
+    }
+    GRAPHEMES
+        .segment_str(&text[start..end])
+        .any(|boundary| start + boundary == offset)
+}
+
+/// Whether there is a grapheme boundary between `before` and `after` whatever precedes them, so
+/// that segmentation can start there. `before_before` is the char before `before`, if any.
+///
+/// Most boundaries depend only on the two chars around them. The exceptions look further back:
+/// regional indicators pair up from the start of their run, an emoji joins one before a zero-width
+/// joiner, and an Indic consonant joins one before a virama (possibly with other marks between). So
+/// a boundary is safe if its two chars break apart, `before` is neither a joiner nor a regional
+/// indicator, and `before` is not a mark attached to the char before it, as a virama is.
+fn is_safe_point(before_before: Option<char>, before: char, after: char) -> bool {
+    if before == '\n' {
+        return true;
+    }
+    if before.is_ascii() {
+        return if after.is_ascii() {
+            !(before == '\r' && after == '\n')
+        } else {
+            pair_breaks(before, after)
+        };
+    }
+    before != '\u{200d}'
+        && !('\u{1f1e6}'..='\u{1f1ff}').contains(&before)
+        && pair_breaks(before, after)
+        && before_before.is_none_or(|before_before| pair_breaks(before_before, before))
+}
+
+/// Whether two chars on their own are separate grapheme clusters.
+fn pair_breaks(first: char, second: char) -> bool {
+    let mut buffer = [0; 8];
+    let first_len = first.encode_utf8(&mut buffer).len();
+    let second_len = second.encode_utf8(&mut buffer[first_len..]).len();
+    let pair = std::str::from_utf8(&buffer[..first_len + second_len]).unwrap_or_default();
+    GRAPHEMES
+        .segment_str(pair)
+        .any(|boundary| boundary == first_len)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use unicode_segmentation::UnicodeSegmentation;
 
     fn str_boundaries(text: &str) -> Vec<usize> {
-        text.grapheme_indices(true)
-            .map(|(i, _)| i)
-            .chain([text.len()])
-            .collect()
+        GRAPHEMES.segment_str(text).collect()
     }
 
     /// Walking with one cursor, stepping with a fresh cursor each time, and testing every char boundary must all
@@ -180,7 +316,7 @@ mod tests {
     }
 
     /// Ropey chunks are around 1 KB, so a long run of multi-code-point clusters is guaranteed to put some of them
-    /// across chunk boundaries — the case the chunk-feeding loops exist for.
+    /// across chunk boundaries, where stretches are copied.
     #[test]
     fn boundaries_match_str_segmentation_across_chunks() {
         let text = "e\u{301}👩‍👩‍👧‍👦🇩🇪a\u{20dd}\u{20dd}한\r\n🇫🇷🇩🇪🇫".repeat(400);
@@ -194,7 +330,8 @@ mod tests {
     }
 
     /// Code points whose segmentation depends on context: combining marks, joiners, emoji with modifiers,
-    /// regional indicators, Hangul jamo, a prepended concatenation mark, a Devanagari conjunct and CR/LF.
+    /// regional indicators, Hangul jamo, a prepended concatenation mark, Devanagari consonants and viramas (which
+    /// join consonants into one cluster across marks) and CR/LF.
     const ATOMS: &[&str] = &[
         "a",
         "\u{301}",
@@ -208,6 +345,8 @@ mod tests {
         "\u{11a8}",
         "\u{600}",
         "\u{915}\u{94d}",
+        "\u{915}",
+        "\u{94d}",
         "\r",
         "\n",
         "日",
@@ -243,19 +382,36 @@ mod tests {
         }
     }
 
+    /// Without safe points (flags, one cluster of combining marks), a walk segments the run once, not once per step.
     #[test]
-    fn char_after_follows_the_cursor_across_chunks() {
-        let text = "ab👍".repeat(1000);
-        let rope = Rope::from_str(&text);
-        let mut walk = Graphemes::at(&rope, 0);
-        loop {
-            assert_eq!(walk.char_after(), text[walk.offset()..].chars().next());
-            if walk.next().is_none() {
-                break;
+    fn walks_through_runs_without_safe_points_stay_linear() {
+        for text in [
+            "\u{1F1FA}\u{1F1F8}".repeat(131_072),
+            format!("a{}b", "\u{301}".repeat(500_000)),
+        ] {
+            let rope = Rope::from_str(&text);
+            let mut walk = Graphemes::at(&rope, 0);
+            let mut steps = 0;
+            while walk.next().is_some() {
+                steps += 1;
             }
+            while walk.prev().is_some() {
+                steps += 1;
+            }
+            assert_eq!(steps, 2 * (str_boundaries(&text).len() - 1));
         }
-        while walk.prev().is_some() {
-            assert_eq!(walk.char_after(), text[walk.offset()..].chars().next());
+    }
+
+    #[test]
+    fn boundaries_in_a_str_match_its_segmentation() {
+        let text = "e\u{301}👩‍👩‍👧‍👦🇩🇪a\u{20dd}한\u{915}\u{94d}\u{915}🇫🇷🇩🇪🇫\n🇩🇪".repeat(3);
+        let expected = str_boundaries(&text);
+        for (offset, _) in text.char_indices().chain([(text.len(), ' ')]) {
+            assert_eq!(
+                is_boundary_in(&text, offset),
+                expected.contains(&offset),
+                "{offset}"
+            );
         }
     }
 
@@ -266,6 +422,5 @@ mod tests {
         assert!(graphemes.is_boundary());
         assert_eq!(graphemes.prev(), None);
         assert_eq!(graphemes.next(), None);
-        assert_eq!(graphemes.char_after(), None);
     }
 }

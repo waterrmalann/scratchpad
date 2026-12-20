@@ -1,6 +1,6 @@
 # 0002. Rope buffer with byte offsets as the canonical coordinate
 Date: 2026-10-08
-Status: Accepted
+Status: Accepted; grapheme boundaries amended by ADR 0199 (ICU4X over stretches between safe points)
 
 ## Context
 The editor must stay responsive on 10 MB documents (PLAN §12, §37) and must never conflate byte, char,

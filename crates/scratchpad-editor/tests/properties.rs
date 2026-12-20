@@ -2,8 +2,8 @@
 
 use proptest::prelude::*;
 use scratchpad_editor::markdown::MarkdownState;
+use scratchpad_editor::segmentation::grapheme_boundaries;
 use scratchpad_editor::{ByteOffset, Editor, Motion, Selection};
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Pieces that interact badly when concatenated: lone combining marks and joiners, regional indicators that
 /// pair up, Hangul jamo that compose, RTL text, and every line break flavour.
@@ -200,11 +200,7 @@ fn check_invariants(editor: &Editor) -> Result<(), TestCaseError> {
         "the buffer never contains CR: {:?}",
         text
     );
-    let boundaries: Vec<usize> = text
-        .grapheme_indices(true)
-        .map(|(i, _)| i)
-        .chain([text.len()])
-        .collect();
+    let boundaries: Vec<usize> = grapheme_boundaries(&text).collect();
     let selection = editor.selection();
     for offset in [selection.anchor, selection.head] {
         prop_assert!(

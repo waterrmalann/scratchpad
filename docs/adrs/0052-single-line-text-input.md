@@ -1,6 +1,6 @@
 # 0052. A minimal single-line text input
 Date: 2026-10-08
-Status: Accepted
+Status: Accepted; words and graphemes amended by ADR 0199 (the editor's, from ICU4X)
 
 ## Context
 GPUI 0.2.2 has no text field. The note search and inline rename need one with IME support;

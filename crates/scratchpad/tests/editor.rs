@@ -712,6 +712,33 @@ fn double_click_selects_a_word_and_triple_click_a_line(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn words_follow_unicode_word_boundaries(cx: &mut TestAppContext) {
+    let (editor, cx) = open_editor(cx, "don't pay 3.14 for notes.md");
+
+    // The apostrophe and the decimal point stay inside their words (UAX #29)...
+    cx.simulate_keystrokes("ctrl-right");
+    assert_eq!(cursor(&editor, cx), 5);
+    cx.simulate_keystrokes("ctrl-right ctrl-right");
+    assert_eq!(cursor(&editor, cx), 14);
+    // ...but a full stop between letters ends a word, as in a file name.
+    cx.simulate_keystrokes("ctrl-right ctrl-right");
+    assert_eq!(cursor(&editor, cx), 24);
+    cx.simulate_keystrokes("ctrl-backspace");
+    assert_eq!(text(&editor, cx), "don't pay 3.14 for .md");
+
+    click(point_at(&editor, 12, 1., cx), 2, Modifiers::none(), cx);
+    assert_eq!(
+        selection(&editor, cx),
+        (10, 14),
+        "double-click selects the number"
+    );
+    let dont = point_at(&editor, 2, 1., cx);
+    click(dont, 1, Modifiers::none(), cx);
+    click(dont, 2, Modifiers::none(), cx);
+    assert_eq!(selection(&editor, cx), (0, 5));
+}
+
+#[gpui::test]
 fn dragging_selects_by_the_unit_of_the_first_click(cx: &mut TestAppContext) {
     let (editor, cx) = open_editor(cx, "hello world\nsecond line");
     let start = point_at(&editor, 2, 1., cx);
@@ -836,11 +863,9 @@ fn dragging_the_scrollbar_thumb_scrolls_through_the_document(cx: &mut TestAppCon
 
 #[gpui::test]
 fn clicking_where_the_ime_reports_a_grapheme_puts_the_cursor_there(cx: &mut TestAppContext) {
-    use unicode_segmentation::UnicodeSegmentation;
     let (editor, cx) = open_editor(cx, ADVERSARIAL);
 
-    let boundaries = ADVERSARIAL.grapheme_indices(true).map(|(i, _)| i);
-    for offset in boundaries.chain([ADVERSARIAL.len()]) {
+    for offset in scratchpad_editor::segmentation::grapheme_boundaries(ADVERSARIAL) {
         let position = point_at(&editor, utf16_len(&ADVERSARIAL[..offset]), 1., cx);
         click(position, 1, Modifiers::none(), cx);
         assert_eq!(cursor(&editor, cx), offset, "clicked at {position:?}");

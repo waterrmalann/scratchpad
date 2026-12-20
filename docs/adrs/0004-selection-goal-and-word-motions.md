@@ -1,6 +1,6 @@
 # 0004. Single selection, goal column and word motions
 Date: 2026-10-08
-Status: Accepted
+Status: Accepted; words amended by ADR 0199 (UAX #29 words, punctuation runs kept)
 
 ## Context
 V1 has exactly one cursor (PLAN §46). Vertical movement must remember the column it started from, but the

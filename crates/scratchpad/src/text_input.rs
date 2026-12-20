@@ -14,7 +14,7 @@ use gpui::{
     ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
     actions, div, fill, point, prelude::*, px, relative, size,
 };
-use unicode_segmentation::UnicodeSegmentation;
+use scratchpad_editor::segmentation;
 
 use crate::theme::ActiveTheme;
 
@@ -180,41 +180,27 @@ impl TextInput {
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.text[..offset]
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(0, |(ix, _)| ix)
+        segmentation::grapheme_boundaries(&self.text)
+            .take_while(|&boundary| boundary < offset)
+            .last()
+            .unwrap_or(0)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        self.text[offset..]
-            .graphemes(true)
-            .next()
-            .map_or(self.text.len(), |grapheme| offset + grapheme.len())
+        segmentation::grapheme_boundaries(&self.text)
+            .find(|&boundary| boundary > offset)
+            .unwrap_or(self.text.len())
     }
 
-    /// Start of the word before `offset`, skipping whitespace first (Ctrl+Backspace).
+    /// Start of the word or punctuation run before `offset`, skipping whitespace first
+    /// (Ctrl+Left, Ctrl+Backspace), as in the editor (ADR 0199).
     fn previous_word_start(&self, offset: usize) -> usize {
-        let mut start = offset;
-        for (ix, segment) in self.text[..offset].split_word_bound_indices().rev() {
-            start = ix;
-            if !segment.trim().is_empty() {
-                break;
-            }
-        }
-        start
+        segmentation::previous_word_start(&self.text, offset)
     }
 
-    /// End of the word after `offset`, skipping whitespace first (Ctrl+Right).
+    /// End of the word or punctuation run after `offset`, skipping whitespace first (Ctrl+Right).
     fn next_word_end(&self, offset: usize) -> usize {
-        let mut end = offset;
-        for (ix, segment) in self.text[offset..].split_word_bound_indices() {
-            end = offset + ix + segment.len();
-            if !segment.trim().is_empty() {
-                break;
-            }
-        }
-        end
+        segmentation::next_word_end(&self.text, offset)
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
