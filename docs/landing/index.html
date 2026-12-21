@@ -64,7 +64,7 @@
         </div>
         <div class="feature">
           <h3>Find, replace, go to line</h3>
-          <p><kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>Ctrl</kbd>+<kbd>H</kbd> in the note, with match case and replace all. <kbd>Ctrl</kbd>+<kbd>G</kbd> jumps to a line.</p>
+          <p><kbd>Ctrl</kbd>+<kbd>F</kbd> and <kbd>Ctrl</kbd>+<kbd>H</kbd> in the note, with match case, regular expressions (<kbd>Alt</kbd>+<kbd>R</kbd>, <code>$1</code> in the replacement) and replace all. <kbd>Ctrl</kbd>+<kbd>G</kbd> jumps to a line.</p>
         </div>
         <div class="feature">
           <h3>Notepad habits</h3>
@@ -72,7 +72,7 @@
         </div>
         <div class="feature">
           <h3>Opens any text file</h3>
-          <p><kbd>Ctrl</kbd>+<kbd>O</kbd> edits a file where it lives. <code>.txt</code> and other non-Markdown files open as plain text; Save As writes a copy and carries on there.</p>
+          <p><kbd>Ctrl</kbd>+<kbd>O</kbd> edits a file where it lives. <code>.txt</code> and other non-Markdown files open as plain text; Save As writes a copy and carries on there. Files over 64 MB open read-only, a piece at a time.</p>
         </div>
         <div class="feature">
           <h3>Markdown shortcuts</h3>
@@ -85,6 +85,14 @@
         <div class="feature">
           <h3>Symbols as you type</h3>
           <p><code>-&gt;</code> becomes →, <code>!=</code> ≠, <code>--</code> —, <code>...</code> … and more. <kbd>Backspace</kbd> right after brings back what you typed, and nothing changes inside code. Turn it off in the View menu.</p>
+        </div>
+        <div class="feature">
+          <h3>Folding</h3>
+          <p>Click the chevron beside a heading to fold its section down to that line, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd>. Search, Go to line and undo open a folded section when they land in it.</p>
+        </div>
+        <div class="feature">
+          <h3>Screen readers</h3>
+          <p>Narrator, NVDA and JAWS read the menus, the note list, the note by line, word and character, find and replace, settings and messages. Every button has a name, and commands are read with their shortcuts.</p>
         </div>
       </div>
       <figure class="screenshot">
@@ -128,12 +136,12 @@
           <p>GitHub alerts such as <code>&gt; [!NOTE]</code>, <code>[!TIP]</code> and <code>[!WARNING]</code> get a coloured bar and a label in place of the tag.</p>
         </div>
         <div class="feature">
-          <h3>Wikilinks</h3>
-          <p><code>[[Page]]</code> and <code>[[Page|label]]</code> link to a note in the same folder. <kbd>Ctrl</kbd>+click opens it, or creates it if it is not there yet; links to missing pages are dimmer, with a dashed underline.</p>
+          <h3>Links and wikilinks</h3>
+          <p><code>[[Page]]</code> and <code>[[Page|label]]</code> link to a note in the same folder, and bare <code>https://</code>, <code>www.</code> and e-mail addresses are links too. <kbd>Ctrl</kbd>+click opens them; a wikilink to a missing page, dimmed with a dashed underline, creates it.</p>
         </div>
         <div class="feature">
-          <h3>Links without the brackets</h3>
-          <p>Bare <code>https://</code>, <code>www.</code> and e-mail addresses are links, and <kbd>Ctrl</kbd>+click opens them. Images look and open like links; nothing is downloaded.</p>
+          <h3>Images</h3>
+          <p><code>![alt](picture.png)</code> shows the picture in the note, from a path next to the note or anywhere on disk. Web images stay links until you pick Networked in the status bar for that document; then they load as you scroll to them, and are cached.</p>
         </div>
         <div class="feature">
           <h3>Highlights, emoji and math</h3>
@@ -159,12 +167,12 @@
     <section class="tech">
       <h2>Under the hood</h2>
       <ul>
-        <li><strong>Native, no browser.</strong> Rust and <a href="https://www.gpui.rs/">GPUI</a>, drawn on the GPU. An 8 MB executable and a 3 MB installer.</li>
+        <li><strong>Native, no browser.</strong> Rust and <a href="https://www.gpui.rs/">GPUI</a>, drawn on the GPU. One 12 MB executable that shows its window in about 0.3 seconds.</li>
         <li><strong>Rope buffer.</strong> A keystroke in a 10 MB note takes microseconds, undo included.</li>
         <li><strong>Incremental Markdown parsing.</strong> An edit re-parses only the blocks around it.</li>
         <li><strong>Virtualised rendering.</strong> Only visible lines are laid out, so text appears about 4.5 ms after a keystroke (median), even in a 10 MB note.</li>
         <li><strong>Atomic saves.</strong> Each save writes a temporary file, flushes it and renames it over the note, so a crash never leaves a half-written file.</li>
-        <li><strong>Tested and written down.</strong> Over 800 automated tests, including end-to-end tests that drive the real UI headlessly, and <a href="https://github.com/waterrmalann/scratchpad/tree/main/docs/adrs">75 decision records</a> explaining why it works the way it does.</li>
+        <li><strong>Tested and written down.</strong> Over 1,000 automated tests, including end-to-end tests that drive the real UI headlessly, and <a href="https://github.com/waterrmalann/scratchpad/tree/main/docs/adrs">over 80 decision records</a> explaining why it works the way it does.</li>
       </ul>
     </section>
 
