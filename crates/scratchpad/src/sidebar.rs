@@ -1090,6 +1090,8 @@ fn list_row(
 ) -> Stateful<Div> {
     div().id(id).h(ROW_HEIGHT).px_2().child(
         div()
+            // GPUI repaints for a hover only on elements with an id.
+            .id("row")
             .size_full()
             .px_3()
             .flex()

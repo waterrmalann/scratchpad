@@ -1,7 +1,9 @@
 mod common;
 
 use common::{EventLog, click, days_ago, write_note};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{
+    Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
+};
 use scratchpad::notes::{NotesEvent, Selection};
 
 /// Asserts the elements tagged with these selectors are rendered top to bottom in this order.
@@ -177,4 +179,69 @@ fn saving_a_draft_the_user_has_left_keeps_the_newer_draft_open(cx: &mut TestAppC
     assert_eq!(common::titles_on_disk(dir.path()), ["First"]);
     assert_rendered_in_order(&["note:draft", "note:First"], cx);
     assert_eq!(saved.path, dir.path().join("First.md"));
+}
+
+/// The quads in the last frame, in window coordinates.
+fn painted_bounds(cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let unscaled = |length: gpui::ScaledPixels| px(length.as_f32() / scale);
+        window
+            .painted_quads()
+            .iter()
+            .map(|quad| {
+                let (origin, extent) = (quad.bounds.origin, quad.bounds.size);
+                Bounds::new(
+                    point(unscaled(origin.x), unscaled(origin.y)),
+                    size(unscaled(extent.width), unscaled(extent.height)),
+                )
+            })
+            .collect()
+    })
+}
+
+/// Whether the row has a background in the last frame: it is selected or hovered.
+fn is_highlighted(selector: &'static str, cx: &mut VisualTestContext) -> bool {
+    let row = cx.debug_bounds(selector).unwrap();
+    painted_bounds(cx).iter().any(|quad| {
+        quad.size.width > row.size.width * 0.8
+            && quad.size.height > row.size.height * 0.8
+            && quad.size.height <= row.size.height
+            && row.contains(&quad.center())
+    })
+}
+
+fn move_mouse(to: gpui::Point<Pixels>, pressed: Option<MouseButton>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(to, pressed, Modifiers::none());
+}
+
+/// Notes "N0" (the newest) to "N<count - 1>".
+fn write_notes(dir: &std::path::Path, count: u64) {
+    let newest = days_ago(0, 0);
+    for ix in 0..count {
+        let modified = newest - std::time::Duration::from_secs(ix);
+        write_note(dir, &format!("N{ix}"), "", modified);
+    }
+}
+
+#[gpui::test]
+fn the_hover_highlight_follows_the_pointer_from_note_to_note(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_notes(dir.path(), 4);
+    let (_root, cx) = common::open_main_window_in(dir.path(), cx);
+    click("note:N0", cx);
+
+    let others = ["note:N1", "note:N2", "note:N3"];
+    for hovered in others.into_iter().chain(["note:N1"]) {
+        // No time passes, so nothing else (the caret's blink) repaints the window.
+        let position = common::center_of(hovered, cx);
+        move_mouse(position, None, cx);
+        for row in others {
+            assert_eq!(
+                is_highlighted(row, cx),
+                row == hovered,
+                "{row} at {hovered}"
+            );
+        }
+    }
 }
