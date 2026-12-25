@@ -24,8 +24,8 @@ use crate::actions::editor::{
 };
 use crate::actions::view::{
     ImagesDefault, ImagesLocal, ImagesNetworked, ImagesNone, ReloadImages, ResetZoom,
-    ToggleAutoReplace, ToggleAutocorrect, ToggleSpellCheck, ToggleWordWrap, ZoomIn, ZoomOut,
-    markdown_toggles,
+    ToggleAutoReplace, ToggleAutocorrect, ToggleMiddleClickScroll, ToggleSpellCheck,
+    ToggleWordWrap, ZoomIn, ZoomOut, markdown_toggles,
 };
 use crate::actions::{
     ImportFromNotepad, NewNote, OpenFile, OpenSettings, Quit, SaveAs, SaveNote, ToggleSidebar,
@@ -301,6 +301,9 @@ impl MenuBar {
                     .into(),
                 item("Word wrap", ToggleWordWrap)
                     .checked(self.editor.read(cx).soft_wrap())
+                    .into(),
+                item("Middle-click scrolling", ToggleMiddleClickScroll)
+                    .checked(settings::middle_click_scroll(cx))
                     .into(),
                 item("Spell check", ToggleSpellCheck)
                     .checked(self.editor.read(cx).spell_check())

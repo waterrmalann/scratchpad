@@ -56,7 +56,7 @@ with every new ADR.
 | [0111](0111-saves-and-recovery-snapshots-share-the-rope.md) | Saves and recovery snapshots share the rope instead of copying the text | Accepted |
 | [0112](0112-undo-history-budget.md) | A size budget for the undo history | Accepted |
 | [0113](0113-where-idle-memory-goes.md) | Where idle memory goes, and what we keep after use | Accepted |
-| [0114](0114-measuring-and-guarding-performance.md) | Measuring performance and guarding against regressions | Accepted |
+| [0114](0114-measuring-and-guarding-performance.md) | Measuring performance and guarding against regressions | Accepted; amended by 0201 |
 | [0120](0120-data-safety-review-and-accepted-risks.md) | Data safety before V1: what the session guarantees and the risks accepted | Accepted; amended by 0155 |
 | [0125](0125-cursor-targets-settle-on-revealed-markers.md) | Cursor targets settle on the markers they reveal | Accepted |
 | [0126](0126-keyboard-conventions-for-markdown-text.md) | Keyboard conventions for Markdown text | Accepted |
@@ -71,7 +71,7 @@ with every new ADR.
 | [0145](0145-files-from-outside-the-notes-folder.md) | Files from outside the notes folder are edited in place like notes | Accepted; amended by 0192 |
 | [0146](0146-save-as.md) | Save As writes the text to a chosen file and goes on editing that file | Accepted |
 | [0147](0147-plain-text-files.md) | Files not named like Markdown are edited as plain text | Accepted |
-| [0150](0150-an-in-window-menu-bar.md) | An in-window menu bar whose keys come from the keymap | Accepted; amended by 0170, 0175, 0180, 0185, 0190, 0191, 0194 |
+| [0150](0150-an-in-window-menu-bar.md) | An in-window menu bar whose keys come from the keymap | Accepted; amended by 0170, 0175, 0180, 0185, 0190, 0191, 0194, 0201 |
 | [0155](0155-recovery-snapshots-belong-to-their-instance.md) | Recovery snapshots belong to the instance that wrote them | Accepted |
 | [0160](0160-pinned-notes.md) | Notes can be pinned to a section above the date groups | Accepted |
 | [0170](0170-spell-checking-with-the-system-checker.md) | Spell checking with the system's checker | Accepted; amends 0001 and 0150; amended by 0175, 0180, 0190 |
@@ -92,3 +92,4 @@ with every new ADR.
 | [0198](0198-local-images-shown-inline.md) | Local images are shown inline in live preview | Accepted; amends 0185; amended by 0200 |
 | [0199](0199-unicode-line-breaks-and-word-boundaries.md) | Unicode line breaks (UAX #14) and word and grapheme boundaries (UAX #29) from ICU4X | Accepted; amends 0002, 0004, 0031 and 0052 |
 | [0200](0200-images-from-the-web-opt-in.md) | Images from the web, per document and opt-in: None, Local or Networked | Accepted; amends 0185 and 0198 |
+| [0201](0201-scrolling-with-the-middle-button.md) | Scrolling with the middle mouse button, as in browsers | Accepted; amends 0114 and 0150 |

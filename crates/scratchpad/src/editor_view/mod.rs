@@ -34,9 +34,10 @@ use scratchpad_editor::markdown::{MarkdownOptions, MarkdownState};
 use scratchpad_editor::{Bias, Buffer, ByteOffset, Editor, Goal, Motion, Selection, Utf16Offset};
 
 use crate::actions::editor::*;
+use crate::middle_scroll::{Axes, MiddleScrollEvent};
 use crate::scrollbar::ScrollbarLayout;
 use crate::theme::{ActiveTheme, typography};
-use crate::web_images;
+use crate::{settings, web_images};
 use element::{EditorElement, HScrollbarLayout};
 pub use find::{BACKGROUND_SEARCH_BYTES, Direction, FindStatus, SEARCH_DEBOUNCE};
 use folds::Folds;
@@ -259,6 +260,7 @@ enum Granularity {
 
 impl EventEmitter<EditorEvent> for EditorView {}
 impl EventEmitter<OpenPage> for EditorView {}
+impl EventEmitter<MiddleScrollEvent> for EditorView {}
 
 impl Focusable for EditorView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -352,6 +354,7 @@ impl EditorView {
         self.scroll = ScrollAnchor::top(&viewport(self.bounds));
         self.scroll_x = px(0.);
         self.drag = None;
+        cx.emit(MiddleScrollEvent::Stop);
         self.click_offset = None;
         self.find_text_changed(true, cx);
         self.spell_text_changed(true, cx);
@@ -1201,6 +1204,12 @@ impl EditorView {
             Some(ImageSource::Web(url)) => return Some(LinkTarget::Url(url.to_string())),
             None => {}
         }
+        self.text_link_at(&hit)
+    }
+
+    /// The link or wikilink whose text is drawn at `hit`.
+    fn text_link_at(&mut self, hit: &LineHit) -> Option<LinkTarget> {
+        let layout = &hit.layout;
         let column = layout.column_under(layout.row_at(hit.position.y), hit.position.x)?;
         let offset = self.offset(hit.line, column);
         let buffer = self.editor.buffer();
@@ -1533,21 +1542,75 @@ impl EditorView {
             return;
         }
         self.input_at.get_or_insert_with(Instant::now);
-        let delta = event.delta.pixel_delta(self.layouts.style().line_height);
         // Windows turns Shift+wheel into a horizontal delta, as it does a tilting wheel and a
         // sideways swipe on a touchpad.
-        if !self.soft_wrap && delta.x != px(0.) {
-            self.scroll_horizontally(-delta.x, window);
-        }
-        let vp = self.viewport();
-        let (mut lines, scroll) = self.lines(window);
-        *scroll = scroll.scrolled_by(-delta.y, &mut lines, &vp);
+        let delta = event.delta.pixel_delta(self.layouts.style().line_height);
+        self.scroll_by(Point::new(-delta.x, -delta.y), window, cx);
         if matches!(self.drag, Some(Drag::Select { .. })) {
             self.extend_drag_selection(window, cx);
         }
         // Another heading may be under the pointer now.
         self.hover(Some(event.position), window, cx);
         cx.notify();
+    }
+
+    /// Moves the view over the text by `delta` (positive: right and down) as far as the text goes,
+    /// sideways only without word wrap. Asks for a new frame only if it moved.
+    pub(crate) fn scroll_by(
+        &mut self,
+        delta: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let started = Instant::now();
+        let before = (self.scroll, self.scroll_x);
+        if !self.soft_wrap && delta.x != px(0.) {
+            self.scroll_horizontally(delta.x, window);
+        }
+        let vp = self.viewport();
+        let (mut lines, scroll) = self.lines(window);
+        *scroll = scroll.scrolled_by(delta.y, &mut lines, &vp);
+        if (self.scroll, self.scroll_x) != before {
+            self.input_at.get_or_insert(started);
+            cx.notify();
+        }
+    }
+
+    /// The middle button was pressed on the text: starts scrolling with it (ADR 0201) if there is
+    /// anything to scroll and the press is not on a link. Returns whether it did.
+    fn middle_mouse_down(
+        &mut self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !settings::middle_click_scroll(cx) {
+            return false;
+        }
+        // As of the last frame, which left out the scrollbars the text does not need.
+        let axes = Axes {
+            horizontal: self.hscrollbar.is_some(),
+            vertical: self.scrollbar.is_some(),
+        };
+        if !axes.any() || self.drag.is_some() || self.is_on_text_link(position, window) {
+            return false;
+        }
+        cx.emit(MiddleScrollEvent::Start { position, axes });
+        true
+    }
+
+    /// Whether the text of a link is drawn at a window position. Not an image, which Ctrl+click
+    /// opens as well: one may fill the view.
+    fn is_on_text_link(&mut self, position: Point<Pixels>, window: &Window) -> bool {
+        if self.plain {
+            return false;
+        }
+        let Some(hit) = self.line_at(position, window) else {
+            return false;
+        };
+        (px(0.)..hit.layout.height()).contains(&hit.position.y)
+            && hit.layout.image_at(hit.position).is_none()
+            && self.text_link_at(&hit).is_some()
     }
 
     /// Ctrl+wheel: a step of zoom per notch of a mouse wheel, forward to zoom in. Touchpads send

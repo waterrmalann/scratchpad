@@ -803,13 +803,29 @@ impl EditorElement {
             if phase != DispatchPhase::Bubble {
                 return;
             }
-            // A right-click in the text opens the context menu (ADR 0175).
-            if event.button == MouseButton::Right {
+            let over_text = |window: &Window| {
                 let over_scrollbar = [&scrollbar, &hscrollbar]
                     .into_iter()
                     .flatten()
                     .any(|hitbox| hitbox.is_hovered(window));
-                if hitbox.is_hovered(window) && !over_scrollbar {
+                hitbox.is_hovered(window) && !over_scrollbar
+            };
+            // A middle click scrolls towards the pointer (ADR 0201), and moves the focus no more
+            // than the wheel does.
+            if event.button == MouseButton::Middle {
+                if over_text(window)
+                    && view.update(cx, |view, cx| {
+                        view.middle_mouse_down(event.position, window, cx)
+                    })
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            // A right-click in the text opens the context menu (ADR 0175).
+            if event.button == MouseButton::Right {
+                if over_text(window) {
                     view.update(cx, |view, cx| {
                         view.context_menu_mouse_down(event.position, window, cx)
                     });

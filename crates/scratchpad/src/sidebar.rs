@@ -5,7 +5,7 @@
 //! Show in Folder. With the list focused, Up/Down open the previous/next note, Enter moves
 //! into the note, F2 renames and Delete deletes it after asking. Dragging the right edge
 //! resizes it; the button left of the search field hides it (ADR 0135). A list longer than the
-//! sidebar has a scrollbar like the note's.
+//! sidebar has a scrollbar like the note's, and scrolls with the middle button (ADR 0201).
 
 use std::io;
 use std::ops::Range;
@@ -30,11 +30,12 @@ use crate::actions::{
     DeleteNote, FocusOpenNote, NewNote, RenameNote, SelectNextNote, SelectPreviousNote,
     ToggleSidebar,
 };
+use crate::middle_scroll::{Axes, MiddleScrollEvent};
 use crate::notes::{Notes, NotesEvent, Selection, title_of};
 use crate::scrollbar::{ScrollbarLayout, THUMB_WIDTH};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{ActiveTheme, Theme, typography};
-use crate::toast;
+use crate::{settings, toast};
 
 pub const DEFAULT_SIDEBAR_WIDTH: Pixels = px(260.);
 pub const MIN_SIDEBAR_WIDTH: Pixels = px(180.);
@@ -162,6 +163,7 @@ pub struct Sidebar {
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
+impl EventEmitter<MiddleScrollEvent> for Sidebar {}
 
 impl Sidebar {
     pub fn new(notes: Entity<Notes>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -207,9 +209,13 @@ impl Sidebar {
         sidebar
     }
 
-    fn rebuild_rows(&mut self, cx: &App) {
+    fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
         self.rows_date = local_date(SystemTime::now());
-        self.rows = rows(self.notes.read(cx), self.rows_date).into();
+        let rows = rows(self.notes.read(cx), self.rows_date);
+        if *self.rows != *rows {
+            cx.emit(MiddleScrollEvent::Stop);
+        }
+        self.rows = rows.into();
         self.positions.take();
     }
 
@@ -982,6 +988,45 @@ impl Sidebar {
         cx.notify();
     }
 
+    /// Scrolls the list down by `delta` (negative: up) as far as it goes. Asks for a new frame
+    /// only if it moved.
+    pub(crate) fn scroll_by(&mut self, delta: Pixels, cx: &mut Context<Self>) {
+        let scroll = &self.scroll.0.borrow().base_handle;
+        let offset = scroll.offset();
+        let y = (offset.y - delta).clamp(-scroll.max_offset().y.max(px(0.)), px(0.));
+        if y != offset.y {
+            scroll.set_offset(point(offset.x, y));
+            cx.notify();
+        }
+    }
+
+    /// The middle button was pressed on the list: starts scrolling with it (ADR 0201) if not all
+    /// of the list fits.
+    fn middle_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !settings::middle_click_scroll(cx)
+            || self.scrollbar().is_none()
+            || self.scrollbar_grab.is_some()
+            || cx.has_active_drag()
+        {
+            return;
+        }
+        cx.emit(MiddleScrollEvent::Start {
+            position: event.position,
+            axes: Axes {
+                horizontal: false,
+                vertical: true,
+            },
+        });
+        // Scrolling moves the focus no more than the wheel does.
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
     /// Paints the list's scrollbar over its right edge, like the note's. Must come after the
     /// list, whose layout in the same frame it shows.
     fn render_scrollbar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1390,6 +1435,7 @@ impl Render for Sidebar {
                     .on_action(cx.listener(Self::focus_open_note))
                     .on_action(cx.listener(Self::rename_open_note))
                     .on_action(cx.listener(Self::delete_open_note))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(Self::middle_mouse_down))
                     .relative()
                     .flex_1()
                     .min_h_0()

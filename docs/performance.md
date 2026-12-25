@@ -23,9 +23,10 @@ not Scratchpad (ADR 0110, ADR 0113, ADR 0195).
   process creation: `main` reached, Direct3D device created, GPUI platform initialised, window
   created, first frame, first note shown, then working set and private bytes after 3 s.
   `-Exe other.exe` measures another build; alternate builds when comparing.
-- **Timing guards**: `cargo test --release -p scratchpad-editor -p scratchpad-core --test perf --
-  --nocapture` (or `measure.ps1 -Tests`). They fail only far above today's times (ADR 0114) and
-  print every time.
+- **Timing guards**: `cargo test --release -p scratchpad-editor -p scratchpad-core -p scratchpad
+  --test perf -- --nocapture` (or `measure.ps1 -Tests`). They fail only far above today's times
+  (ADR 0114) and print every time. The app's guard links the whole app with fat LTO, which takes
+  about five minutes; leave out `-p scratchpad` to skip it.
 - **Benches**: `cargo bench -p scratchpad-editor` and `cargo bench -p scratchpad-core` (add
   `-- --quick` for a fast pass, or a name filter such as `-- save_10MB`).
 - **Typing and scrolling**: run with `SCRATCHPAD_LOG=info,scratchpad::editor_view=trace` and read
@@ -103,6 +104,10 @@ Most of the latency is waiting for the next frame; the editor's share stays unde
 visible lines are shaped and an edit re-shapes only the lines whose style changed (ADR 0030, 0071).
 These numbers predate this pass, which removed the 17 ms UI-thread copies that non-stop typing caused
 every 500 ms (recovery snapshots) and every 2 s (saves); they were not re-measured with the driver.
+
+Scrolling with the middle button (ADR 0201) does a wheel step's work per frame. In a 10 MB note in
+the headless test window (no real font shaping or painting), at about 120 px a frame, 2026-12-25:
+0.51 ms a frame, 0.54 ms a wheel step (`crates/scratchpad/tests/perf.rs`, limit 16 ms).
 
 ## Spell checking (ADR 0170)
 

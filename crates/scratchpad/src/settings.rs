@@ -54,6 +54,13 @@ pub fn recent_files(cx: &App) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// Whether the middle mouse button scrolls (ADR 0201).
+pub fn middle_click_scroll(cx: &App) -> bool {
+    cx.try_global::<Settings>()
+        .and_then(|settings| settings.config.middle_click_scroll)
+        .unwrap_or(true)
+}
+
 /// Which images documents show unless they have their own choice (ADR 0200).
 pub fn default_image_mode(cx: &App) -> ImageMode {
     cx.try_global::<Settings>()

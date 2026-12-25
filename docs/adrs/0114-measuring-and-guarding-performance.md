@@ -1,6 +1,6 @@
 # 0114. Measuring performance and guarding against regressions
 Date: 2026-10-09
-Status: Accepted
+Status: Accepted; amended by ADR 0201 (a guard for scrolling the note)
 
 ## Context
 PLAN §38 lists what to measure (startup, opening 1 KB-10 MB, inserting, deleting, Markdown parsing,

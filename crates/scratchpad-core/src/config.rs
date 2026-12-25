@@ -99,6 +99,10 @@ pub struct Config {
     /// Whether long lines wrap at the window's edge (View > Word wrap); `None` is on.
     #[serde(deserialize_with = "or_default")]
     pub word_wrap: Option<bool>,
+    /// Whether the middle mouse button scrolls (View > Middle-click scrolling, ADR 0201); `None`
+    /// is on.
+    #[serde(deserialize_with = "or_default")]
+    pub middle_click_scroll: Option<bool>,
     /// A file from outside the notes folder that was open when the app closed; it is opened
     /// again instead of `last_opened_note` while it exists.
     #[serde(deserialize_with = "or_default")]

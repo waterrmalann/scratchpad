@@ -56,6 +56,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 
 - **Find and replace** — In the open note, with match case, regular expressions (`$1` in the replacement; `\n` finds across lines, as in VS Code), replace all and go to line.
 - **Zoom and wrap** — Text size from 50 % to 400 % (`Ctrl+=`, `Ctrl+-`, `Ctrl`+wheel), word wrap on or off (with a horizontal scrollbar when it is off), a Notepad-style status bar with line, column, character count, which images the document shows, zoom, line ending and encoding.
+- **Middle-click scrolling** — As in browsers: middle-click in the note or the note list and move the pointer away to scroll that way, or hold the button and release it to stop. View > Middle-click scrolling turns it off.
 - **Spelling** — Misspelled words get a wavy underline from Windows' own spell checker. Right-click one for its suggestions, Add to dictionary or Ignore. Windows' autocorrect list applies when a word ends ("teh" becomes "the" as you type; `Ctrl+Z` undoes it). It checks in the first of your Windows languages that has a dictionary. Code, links, web and e-mail addresses, paths and front matter are left alone. Both can be turned off in the View menu.
 - **Themes and narrow windows** — System, Light or Dark. The note list collapses (`Ctrl+\`) and floats over the note in a narrow window.
 - **Screen readers** — Narrator, NVDA and JAWS read the menus, the note list, the note (by line, word and character, with the selection), find and replace, settings, and the notices and messages as they appear. Every button has a name, and commands are read with their shortcuts.
@@ -74,7 +75,7 @@ A Windows notes app for people who want Notepad's speed and simplicity, with Mar
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
 
-The menu bar under the title bar has File (new note, open, save, save as, settings, exit), Edit (undo, redo, clipboard, delete, find, find next and previous, replace, go to line, select all) and View (zoom, and ticks for the status bar, word wrap, spell check, autocorrect, auto-replace symbols, source mode and the sidebar, and the Markdown Extensions, Folding and Images submenus). Each command shows its key. Alt+F, Alt+E, Alt+V or F10 open a menu from the keyboard. Right-clicking in the note (or Shift+F10, or the Menu key) opens its own menu, as in Notepad: undo, cut, copy, paste, delete, select all and a Formatting submenu, with the spelling suggestions first on a misspelled word.
+The menu bar under the title bar has File (new note, open, save, save as, settings, exit), Edit (undo, redo, clipboard, delete, find, find next and previous, replace, go to line, select all) and View (zoom, and ticks for the status bar, word wrap, middle-click scrolling, spell check, autocorrect, auto-replace symbols, source mode and the sidebar, and the Markdown Extensions, Folding and Images submenus). Each command shows its key. Alt+F, Alt+E, Alt+V or F10 open a menu from the keyboard. Right-clicking in the note (or Shift+F10, or the Menu key) opens its own menu, as in Notepad: undo, cut, copy, paste, delete, select all and a Formatting submenu, with the spelling suggestions first on a misspelled word.
 
 The usual Windows editing keys work as in Notepad: arrows, Home/End, Ctrl+arrows, Shift to select, Ctrl+Backspace/Delete, Ctrl+Insert/Shift+Insert/Shift+Delete. Words are Unicode words (`don't` and `3.14` are one), and lines wrap where Unicode allows.
 
@@ -99,6 +100,7 @@ The usual Windows editing keys work as in Notepad: arrows, Home/End, Ctrl+arrows
 | Ctrl+Shift+[, Ctrl+Shift+] | Fold the section the cursor is in, unfold it |
 | Ctrl+= / Ctrl+-, Ctrl+wheel | Make the note's text larger / smaller (50% to 400%) |
 | Ctrl+0 | Normal text size |
+| Middle-click, or hold the middle button | Scroll the note or the note list towards the pointer, faster the further it is; a click, a key or the wheel stops it |
 | Ctrl+click | Open a link, a wikilink's page or an image (in your image viewer) |
 | Right-click a note | Pin or unpin, rename, delete, show in folder |
 | Right-click in the note, Shift+F10, Menu key | Undo, cut, copy, paste, delete, select all and formatting; on an underlined word, its spelling suggestions, add to dictionary and ignore first |
@@ -121,7 +123,7 @@ Get the latest release from [GitHub Releases](https://github.com/waterrmalann/sc
 ## Where things live
 
 - **Notes** — `Documents\Scratchpad`. Change the folder in Settings (`Ctrl+,`).
-- **Settings** — Theme, images and notes folder, in `%APPDATA%\Scratchpad\config.json`. The window's size and place, zoom, word wrap, spell check, autocorrect, symbol replacement, Markdown extensions, status bar, sidebar, pinned notes, each document's images choice and last note are remembered there too. Web images are cached in `%LOCALAPPDATA%\Scratchpad\image-cache`.
+- **Settings** — Theme, images and notes folder, in `%APPDATA%\Scratchpad\config.json`. The window's size and place, zoom, word wrap, middle-click scrolling, spell check, autocorrect, symbol replacement, Markdown extensions, status bar, sidebar, pinned notes, each document's images choice and last note are remembered there too. Web images are cached in `%LOCALAPPDATA%\Scratchpad\image-cache`.
 - **Environment** — `SCRATCHPAD_NOTES_DIR` uses another notes folder (Settings then cannot change it) and `SCRATCHPAD_CONFIG_DIR` another folder for the config, recovery snapshots and log. Set both to try the app on a scratch folder.
 - **Command line** — `scratchpad.exe <file>` opens that file, as File > Open does. The installer adds Scratchpad to "Open with" for `.md`, `.markdown` and `.txt` files without making it the default (choose "Always" there, or Settings > Default apps, to do that); with the portable zip, use "Open with" > "Choose another app" and pick `scratchpad.exe`. Each file opened this way gets its own window, also while the app is running.
 

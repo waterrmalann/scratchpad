@@ -15,8 +15,8 @@ use scratchpad_editor::markdown::{MarkdownOption, wikilink_page};
 
 use crate::actions::view::{
     ImagesDefault, ImagesLocal, ImagesNetworked, ImagesNone, ReloadImages, ResetZoom,
-    ToggleAutoReplace, ToggleAutocorrect, ToggleSpellCheck, ToggleWordWrap, ZoomIn, ZoomOut,
-    on_markdown_toggles,
+    ToggleAutoReplace, ToggleAutocorrect, ToggleMiddleClickScroll, ToggleSpellCheck,
+    ToggleWordWrap, ZoomIn, ZoomOut, on_markdown_toggles,
 };
 use crate::actions::{
     CloseWindow, NewNote, OpenFile, OpenSettings, SaveAs, SaveNote, SearchNotes, ToggleSidebar,
@@ -28,6 +28,7 @@ use crate::editor_view::{Direction, EditorView, OpenPage};
 use crate::find_bar::{FindInNote, FindNext, FindPrevious, ReplaceInNote};
 use crate::go_to_line::GoToLine;
 use crate::menu_bar::{MenuBar, OpenEditMenu, OpenFileMenu, OpenViewMenu};
+use crate::middle_scroll::MiddleScroll;
 use crate::notes::{DraftId, Notes, NotesEvent, NotesLocation, Selection, folder_name, same_file};
 use crate::session::Session;
 use crate::settings_panel::{SettingsPanel, SettingsPanelEvent};
@@ -101,6 +102,8 @@ pub struct AppWindow {
     narrow: bool,
     editor_pane: Entity<EditorPane>,
     menu_bar: Entity<MenuBar>,
+    /// Scrolling the note or the note list with the middle button (ADR 0201).
+    middle_scroll: Entity<MiddleScroll>,
     session: Entity<Session>,
     notes_dir_overridden: bool,
     settings: Option<OpenSettingsPanel>,
@@ -188,6 +191,7 @@ impl AppWindow {
         let sidebar_hidden = narrow || sidebar_collapsed;
         editor_pane.update(cx, |pane, cx| pane.set_sidebar_button(sidebar_hidden, cx));
         let menu_bar = cx.new(|cx| MenuBar::new(editor.clone(), !sidebar_hidden, cx));
+        let middle_scroll = cx.new(|cx| MiddleScroll::new(&editor, &sidebar, window, cx));
 
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
@@ -356,6 +360,7 @@ impl AppWindow {
             notes,
             editor_pane,
             menu_bar,
+            middle_scroll,
             session,
             notes_dir_overridden: storage.notes_dir_overridden,
             settings: None,
@@ -574,6 +579,10 @@ impl AppWindow {
         &self.menu_bar
     }
 
+    pub fn middle_scroll(&self) -> &Entity<MiddleScroll> {
+        &self.middle_scroll
+    }
+
     pub fn editor_pane(&self) -> &Entity<EditorPane> {
         &self.editor_pane
     }
@@ -767,6 +776,7 @@ impl AppWindow {
         // The note moves from under its context menu.
         let editor = self.editor_pane.read(cx).editor().clone();
         editor.update(cx, |editor, cx| editor.close_context_menu(cx));
+        self.middle_scroll.update(cx, |scroll, cx| scroll.stop(cx));
         let hidden = mode == SidebarMode::Hidden;
         if hidden && self.sidebar.read(cx).contains_focus(window, cx) {
             window.focus(&self.editor_pane.focus_handle(cx), cx);
@@ -993,6 +1003,10 @@ impl Render for AppWindow {
                     editor.set_auto_replace(!editor.auto_replace(), cx)
                 })
             }))
+            .on_action(cx.listener(|_, _: &ToggleMiddleClickScroll, _, cx| {
+                let on = settings::middle_click_scroll(cx);
+                settings::update(cx, |config| config.middle_click_scroll = Some(!on));
+            }))
             .on_action(cx.listener(|this, _: &ImagesDefault, _, cx| this.choose_images(None, cx)))
             .on_action(cx.listener(|this, _: &ImagesNone, _, cx| {
                 this.choose_images(Some(ImageMode::None), cx)
@@ -1044,5 +1058,7 @@ impl Render for AppWindow {
             )
             .children(self.settings_panel().cloned())
             .children(toast::render(cx))
+            // Over everything: while it scrolls, the pointer reaches nothing else.
+            .child(self.middle_scroll.clone())
     }
 }

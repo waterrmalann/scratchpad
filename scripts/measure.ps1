@@ -22,7 +22,7 @@ if ($Build) {
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 }
 if ($Tests) {
-    cargo test --release --manifest-path "$root/Cargo.toml" -p scratchpad-editor -p scratchpad-core `
+    cargo test --release --manifest-path "$root/Cargo.toml" -p scratchpad-editor -p scratchpad-core -p scratchpad `
         --test perf -- --nocapture --test-threads 1
     if ($LASTEXITCODE -ne 0) { throw 'a timing guard failed' }
 }

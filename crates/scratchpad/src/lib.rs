@@ -28,6 +28,7 @@ pub mod go_to_line;
 mod logging;
 mod menu;
 pub mod menu_bar;
+pub mod middle_scroll;
 pub mod notes;
 mod scrollbar;
 pub mod session;

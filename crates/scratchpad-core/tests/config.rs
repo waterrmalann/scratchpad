@@ -42,6 +42,7 @@ fn save_and_load_round_trip_every_field() {
         status_bar_hidden: true,
         zoom_percent: Some(150),
         word_wrap: Some(false),
+        middle_click_scroll: Some(false),
         last_opened_file: Some(dir.path().join("todo.txt")),
         recent_files: vec![dir.path().join("todo.txt"), dir.path().join("log.txt")],
         pinned_notes: vec![dir.path().join("Ideas.md"), dir.path().join("Todo.md")],
@@ -99,6 +100,7 @@ fn loads_the_documented_file_format() {
             "status_bar_hidden": true,
             "zoom_percent": 120,
             "word_wrap": false,
+            "middle_click_scroll": false,
             "last_opened_file": "D:/logs/today.txt",
             "recent_files": "D:/logs/today.txt",
             "pinned_notes": ["C:/Notes/Ideas.md"],
@@ -137,6 +139,7 @@ fn loads_the_documented_file_format() {
             status_bar_hidden: true,
             zoom_percent: Some(120),
             word_wrap: Some(false),
+            middle_click_scroll: Some(false),
             last_opened_file: Some("D:/logs/today.txt".into()),
             // A string is not a list: no files rather than a broken config.
             recent_files: Vec::new(),

@@ -136,6 +136,8 @@ pub mod view {
             ToggleAutocorrect,
             /// Turns replacing typed sequences such as `->` by their symbol on or off (ADR 0180).
             ToggleAutoReplace,
+            /// Turns scrolling with the middle mouse button on or off (ADR 0201).
+            ToggleMiddleClickScroll,
             /// The open document shows images as Settings > Images says (ADR 0200).
             ImagesDefault,
             /// The open document shows no images: each is a link.
