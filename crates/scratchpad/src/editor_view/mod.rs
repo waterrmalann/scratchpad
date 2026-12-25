@@ -34,9 +34,10 @@ use scratchpad_editor::markdown::{MarkdownOptions, MarkdownState};
 use scratchpad_editor::{Bias, Buffer, ByteOffset, Editor, Goal, Motion, Selection, Utf16Offset};
 
 use crate::actions::editor::*;
+use crate::scrollbar::ScrollbarLayout;
 use crate::theme::{ActiveTheme, typography};
 use crate::web_images;
-use element::{EditorElement, HScrollbarLayout, ScrollbarLayout};
+use element::{EditorElement, HScrollbarLayout};
 pub use find::{BACKGROUND_SEARCH_BYTES, Direction, FindStatus, SEARCH_DEBOUNCE};
 use folds::Folds;
 pub use images::ImageSummary;
@@ -1606,12 +1607,7 @@ impl EditorView {
         let Some(scrollbar) = self.scrollbar else {
             return;
         };
-        // Grabbing the thumb keeps it under the pointer; clicking the track centres it there.
-        let grab = if scrollbar.thumb.contains(&position) {
-            position.y - scrollbar.thumb.top()
-        } else {
-            scrollbar.thumb.size.height / 2.
-        };
+        let grab = scrollbar.grab(position.y);
         self.drag = Some(Drag::Scrollbar { grab });
         self.drag_scrollbar(position.y - grab, window, cx);
     }

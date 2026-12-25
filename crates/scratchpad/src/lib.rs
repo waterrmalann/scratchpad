@@ -29,6 +29,7 @@ mod logging;
 mod menu;
 pub mod menu_bar;
 pub mod notes;
+mod scrollbar;
 pub mod session;
 pub mod settings;
 pub mod settings_panel;

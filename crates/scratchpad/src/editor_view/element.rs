@@ -16,6 +16,7 @@ use scratchpad_editor::ByteOffset;
 use super::line_layout::LineLayout;
 use super::scroll::{LineHeights, ScrollAnchor};
 use super::{AUTOSCROLL_MARGIN_ROWS, Autoscroll, EditorView, base_style, text_column};
+use crate::scrollbar::{self, ScrollbarLayout};
 use crate::theme::ActiveTheme;
 
 /// Lines shaped beyond each edge of the viewport so that they are ready when scrolled in.
@@ -24,10 +25,6 @@ const OVERSCAN_LINES: usize = 4;
 /// in multiples of the font size, so the text around the cursor shows too.
 const AUTOSCROLL_MARGIN_EMS: f32 = 3.;
 const CARET_WIDTH: Pixels = px(2.);
-/// Width of the right-edge strip that takes scrollbar clicks.
-const SCROLLBAR_TRACK_WIDTH: Pixels = px(12.);
-const SCROLLBAR_THUMB_WIDTH: Pixels = px(6.);
-const SCROLLBAR_MIN_THUMB: Pixels = px(24.);
 /// Height of the bottom-edge strip that takes horizontal scrollbar clicks.
 const HSCROLLBAR_TRACK_HEIGHT: Pixels = px(12.);
 const CODE_BLOCK_RADIUS: Pixels = px(6.);
@@ -47,31 +44,6 @@ pub(super) struct EditorElement {
 impl EditorElement {
     pub fn new(view: Entity<EditorView>) -> Self {
         Self { view }
-    }
-}
-
-/// The scrollbar as last laid out, for hit testing and dragging.
-///
-/// The document's real height is never known (ADR 0030), so the thumb maps a fractional line
-/// position estimated from the visible lines' average height.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ScrollbarLayout {
-    pub track: Bounds<Pixels>,
-    pub thumb: Bounds<Pixels>,
-    /// The fractional line position at which the thumb reaches the bottom of the track.
-    max_position: f32,
-}
-
-impl ScrollbarLayout {
-    /// The fractional line position at the top of the viewport when the thumb's top is at `top`.
-    pub fn position_for_thumb_top(&self, top: Pixels) -> f32 {
-        let travel = self.track.size.height - self.thumb.size.height;
-        let fraction = if travel > px(0.) {
-            ((top - self.track.top()) / travel).clamp(0., 1.)
-        } else {
-            0.
-        };
-        fraction * self.max_position
     }
 }
 
@@ -398,7 +370,9 @@ impl EditorView {
                 + (anchor.offset / lines.height(anchor.line).max(px(1.))).max(0.);
             // The last line can scroll up to the middle of the viewport (see `ScrollAnchor::clamped`).
             let max_position = (shown(buffer.line_count()) as f32 - viewport_lines / 2.).max(1.);
-            frame.scrollbar = Some(scrollbar_layout(
+            // The document's real height is never known (ADR 0030), so the thumb maps a fractional
+            // line position estimated from the visible lines' average height.
+            frame.scrollbar = Some(ScrollbarLayout::new(
                 bounds,
                 position,
                 max_position,
@@ -588,33 +562,6 @@ fn paint_shimmer(frame: &Frame, progress: f32, bounds: Bounds<Pixels>, window: &
     }
 }
 
-fn scrollbar_layout(
-    bounds: Bounds<Pixels>,
-    position: f32,
-    max_position: f32,
-    viewport_lines: f32,
-) -> ScrollbarLayout {
-    let track = Bounds::new(
-        point(bounds.right() - SCROLLBAR_TRACK_WIDTH, bounds.top()),
-        size(SCROLLBAR_TRACK_WIDTH, bounds.size.height),
-    );
-    let content_lines = max_position + viewport_lines;
-    let thumb_height = (track.size.height * (viewport_lines / content_lines).min(1.))
-        .max(SCROLLBAR_MIN_THUMB)
-        .min(track.size.height);
-    let travel = track.size.height - thumb_height;
-    let thumb_top = track.top() + travel * (position / max_position).clamp(0., 1.);
-    let inset = (SCROLLBAR_TRACK_WIDTH - SCROLLBAR_THUMB_WIDTH) / 2.;
-    ScrollbarLayout {
-        track,
-        thumb: Bounds::new(
-            point(track.left() + inset, thumb_top),
-            size(SCROLLBAR_THUMB_WIDTH, thumb_height),
-        ),
-        max_position,
-    }
-}
-
 fn hscrollbar_layout(
     bounds: Bounds<Pixels>,
     scroll_x: Pixels,
@@ -625,22 +572,22 @@ fn hscrollbar_layout(
     let track = Bounds::new(
         point(bounds.left(), bounds.bottom() - HSCROLLBAR_TRACK_HEIGHT),
         size(
-            bounds.size.width - SCROLLBAR_TRACK_WIDTH,
+            bounds.size.width - scrollbar::TRACK_WIDTH,
             HSCROLLBAR_TRACK_HEIGHT,
         ),
     );
     let content = max_scroll + width;
     let thumb_width = (track.size.width * (width / content).min(1.))
-        .max(SCROLLBAR_MIN_THUMB)
+        .max(scrollbar::MIN_THUMB)
         .min(track.size.width);
     let travel = track.size.width - thumb_width;
     let thumb_left = track.left() + travel * (scroll_x / max_scroll).clamp(0., 1.);
-    let inset = (HSCROLLBAR_TRACK_HEIGHT - SCROLLBAR_THUMB_WIDTH) / 2.;
+    let inset = (HSCROLLBAR_TRACK_HEIGHT - scrollbar::THUMB_WIDTH) / 2.;
     HScrollbarLayout {
         track,
         thumb: Bounds::new(
             point(thumb_left, track.top() + inset),
-            size(thumb_width, SCROLLBAR_THUMB_WIDTH),
+            size(thumb_width, scrollbar::THUMB_WIDTH),
         ),
         max_scroll,
     }
@@ -773,7 +720,7 @@ impl Element for EditorElement {
             bounds: Bounds::from_corners(
                 bounds.origin,
                 point(
-                    bounds.right() - SCROLLBAR_TRACK_WIDTH,
+                    bounds.right() - scrollbar::TRACK_WIDTH,
                     bounds.bottom()
                         - if frame.hscrollbar.is_some() {
                             HSCROLLBAR_TRACK_HEIGHT
@@ -824,14 +771,14 @@ impl Element for EditorElement {
         if let Some(scrollbar) = &frame.scrollbar {
             window.paint_quad(
                 fill(scrollbar.thumb, frame.colors.scrollbar)
-                    .corner_radii(SCROLLBAR_THUMB_WIDTH / 2.),
+                    .corner_radii(scrollbar::THUMB_WIDTH / 2.),
             );
         }
 
         if let Some(scrollbar) = &frame.hscrollbar {
             window.paint_quad(
                 fill(scrollbar.thumb, frame.colors.scrollbar)
-                    .corner_radii(SCROLLBAR_THUMB_WIDTH / 2.),
+                    .corner_radii(scrollbar::THUMB_WIDTH / 2.),
             );
         }
 

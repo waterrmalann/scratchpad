@@ -1,8 +1,9 @@
 mod common;
 
-use common::{EventLog, click, days_ago, write_note};
+use common::{EventLog, click, days_ago, is_rendered, write_note};
 use gpui::{
-    Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext,
+    TouchPhase, VisualTestContext, point, px, size,
 };
 use scratchpad::notes::{NotesEvent, Selection};
 
@@ -211,6 +212,14 @@ fn is_highlighted(selector: &'static str, cx: &mut VisualTestContext) -> bool {
     })
 }
 
+/// The thumb of the list's scrollbar in the last frame.
+fn scrollbar_thumb(cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    let list = cx.debug_bounds("note-list").unwrap();
+    painted_bounds(cx)
+        .into_iter()
+        .find(|quad| quad.size.width == px(6.) && list.contains(&quad.center()))
+}
+
 fn move_mouse(to: gpui::Point<Pixels>, pressed: Option<MouseButton>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_move(to, pressed, Modifiers::none());
 }
@@ -244,4 +253,98 @@ fn the_hover_highlight_follows_the_pointer_from_note_to_note(cx: &mut TestAppCon
             );
         }
     }
+}
+
+#[gpui::test]
+fn the_list_has_a_scrollbar_only_while_it_does_not_fit(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_notes(dir.path(), 8);
+    let (_root, cx) = common::open_main_window_in(dir.path(), cx);
+    let mut resize = |height: f32| {
+        cx.simulate_resize(size(px(1000.), px(height)));
+        cx.run_until_parked();
+        scrollbar_thumb(cx)
+    };
+    assert_eq!(resize(900.), None);
+    let shorter = resize(400.).expect("a scrollbar");
+    let shortest = resize(300.).expect("a scrollbar");
+    assert!(shortest.size.height < shorter.size.height);
+    assert_eq!(resize(900.), None);
+}
+
+#[gpui::test]
+fn the_scrollbar_follows_the_wheel(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_notes(dir.path(), 100);
+    let (_root, cx) = common::open_main_window_in(dir.path(), cx);
+    let list = cx.debug_bounds("note-list").unwrap();
+    assert_eq!(scrollbar_thumb(cx).unwrap().top(), list.top());
+
+    let wheel = |delta: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        });
+        scrollbar_thumb(cx).unwrap()
+    };
+    let scrolled = wheel(-1_000., cx);
+    assert!(scrolled.top() > list.top());
+    let end = wheel(-1_000_000., cx);
+    assert!((end.bottom() - list.bottom()).abs() < px(1.), "{end:?}");
+    assert!(is_rendered("note:N99", cx));
+}
+
+#[gpui::test]
+fn dragging_the_scrollbar_scrolls_the_list_and_nothing_else(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_notes(dir.path(), 100);
+    let (root, cx) = common::open_main_window_in(dir.path(), cx);
+    let notes = common::notes(&root, cx);
+    click("note:N0", cx);
+    let events = EventLog::new(&notes, cx);
+    let focused = cx.update(|window, cx| window.focused(cx));
+    let list = cx.debug_bounds("note-list").unwrap();
+    let grabbed = scrollbar_thumb(cx).unwrap().center();
+
+    // Grabbing the thumb does not move it.
+    cx.simulate_mouse_down(grabbed, MouseButton::Left, Modifiers::none());
+    assert_eq!(scrollbar_thumb(cx).unwrap().center(), grabbed);
+
+    // The drag goes on away from the track, without lighting up the notes it passes over.
+    let end = point(list.center().x, list.bottom());
+    move_mouse(end, Some(MouseButton::Left), cx);
+    assert!(is_rendered("note:N99", cx));
+    assert!(!is_rendered("note:N0", cx));
+    assert!(!is_highlighted("note:N99", cx));
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+
+    // Released, the pointer no longer scrolls.
+    move_mouse(list.center(), None, cx);
+    assert!(is_rendered("note:N99", cx));
+
+    // A press on the track goes there.
+    let top = point(grabbed.x, list.top() + px(1.));
+    cx.simulate_mouse_down(top, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(top, MouseButton::Left, Modifiers::none());
+    assert!(is_rendered("note:N0", cx));
+
+    assert_eq!(events.take(), [], "no note was opened");
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), focused);
+}
+
+#[gpui::test]
+fn a_scrollbar_drag_released_outside_the_window_ends(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_notes(dir.path(), 100);
+    let (_root, cx) = common::open_main_window_in(dir.path(), cx);
+    let list = cx.debug_bounds("note-list").unwrap();
+    let grabbed = scrollbar_thumb(cx).unwrap().center();
+    cx.simulate_mouse_down(grabbed, MouseButton::Left, Modifiers::none());
+
+    // The button is up when the pointer comes back.
+    move_mouse(point(grabbed.x, list.bottom()), None, cx);
+    assert!(is_rendered("note:N0", cx));
 }

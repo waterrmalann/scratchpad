@@ -4,7 +4,8 @@
 //! Click opens a note, double-click renames it in place, right-click shows Rename / Delete /
 //! Show in Folder. With the list focused, Up/Down open the previous/next note, Enter moves
 //! into the note, F2 renames and Delete deletes it after asking. Dragging the right edge
-//! resizes it; the button left of the search field hides it (ADR 0135).
+//! resizes it; the button left of the search field hides it (ADR 0135). A list longer than the
+//! sidebar has a scrollbar like the note's.
 
 use std::io;
 use std::ops::Range;
@@ -15,10 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, ElementId, Entity,
-    EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, PromptLevel, Role, ScrollStrategy, SharedString,
-    Stateful, StyledText, Subscription, UniformListScrollHandle, Window, anchored, deferred, div,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, DragMoveEvent,
+    ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
+    HitboxBehavior, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, PromptLevel, Role, ScrollStrategy, SharedString, Stateful, StyledText,
+    Subscription, UniformListScrollHandle, Window, anchored, canvas, deferred, div, fill, point,
     prelude::*, px, uniform_list,
 };
 use scratchpad_core::{DateGroup, Note, local_date};
@@ -29,6 +31,7 @@ use crate::actions::{
     ToggleSidebar,
 };
 use crate::notes::{Notes, NotesEvent, Selection, title_of};
+use crate::scrollbar::{ScrollbarLayout, THUMB_WIDTH};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{ActiveTheme, Theme, typography};
 use crate::toast;
@@ -38,6 +41,10 @@ pub const MIN_SIDEBAR_WIDTH: Pixels = px(180.);
 pub const MAX_SIDEBAR_WIDTH: Pixels = px(480.);
 /// Width of the invisible strip along the right edge that resizes the sidebar.
 const RESIZE_HANDLE_WIDTH: Pixels = px(5.);
+
+/// Space between the list's scrollbar and its right edge, so that the thumb is clear of the strip
+/// that resizes the sidebar.
+const SCROLLBAR_MARGIN: Pixels = px(2.);
 
 /// Every list row has the same height so the list can be virtualized with `uniform_list`.
 /// Section headers put their label at the bottom, so the space above it separates sections.
@@ -138,6 +145,8 @@ pub struct Sidebar {
     focus_before_search: Option<FocusHandle>,
     list_focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    /// While the scrollbar's thumb is dragged: how far below its top it was grabbed.
+    scrollbar_grab: Option<Pixels>,
     /// The list rows, rebuilt only when the notes change or the day does (the groups are
     /// relative to today), so frames (hover, caret, scrolling) cost the same with 10 or
     /// 10,000 notes.
@@ -185,6 +194,7 @@ impl Sidebar {
             focus_before_search: None,
             list_focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
+            scrollbar_grab: None,
             rows: Rc::new([]),
             rows_date: local_date(SystemTime::now()),
             positions: Default::default(),
@@ -944,6 +954,109 @@ impl Sidebar {
         )
     }
 
+    /// The list's scrollbar as last laid out; `None` while all of the list fits.
+    fn scrollbar(&self) -> Option<ScrollbarLayout> {
+        let scroll = &self.scroll.0.borrow().base_handle;
+        let max = scroll.max_offset().y;
+        if max <= px(0.) {
+            return None;
+        }
+        let mut bounds = scroll.bounds();
+        bounds.size.width -= SCROLLBAR_MARGIN;
+        Some(ScrollbarLayout::new(
+            bounds,
+            f32::from(-scroll.offset().y),
+            f32::from(max),
+            f32::from(bounds.size.height),
+        ))
+    }
+
+    /// Scrolls the list so that the grabbed thumb follows the pointer.
+    fn drag_scrollbar(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let (Some(grab), Some(scrollbar)) = (self.scrollbar_grab, self.scrollbar()) else {
+            return;
+        };
+        let position = scrollbar.position_for_thumb_top(y - grab);
+        let scroll = &self.scroll.0.borrow().base_handle;
+        scroll.set_offset(point(scroll.offset().x, px(-position)));
+        cx.notify();
+    }
+
+    /// Paints the list's scrollbar over its right edge, like the note's. Must come after the
+    /// list, whose layout in the same frame it shows.
+    fn render_scrollbar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let color = theme.muted.opacity(0.45);
+        let (laid_out, sidebar) = (cx.entity(), cx.entity());
+        canvas(
+            move |_, window, cx| {
+                let sidebar = laid_out.read(cx);
+                let scrollbar = sidebar.scrollbar()?;
+                // A drag may leave the track; nothing it passes over should light up.
+                let area = if sidebar.scrollbar_grab.is_some() {
+                    Bounds::new(Point::default(), window.viewport_size())
+                } else {
+                    scrollbar.track
+                };
+                let hitbox = window.insert_hitbox(area, HitboxBehavior::BlockMouseExceptScroll);
+                Some((scrollbar, hitbox))
+            },
+            move |_, laid_out, window, cx| {
+                let Some((scrollbar, hitbox)) = laid_out else {
+                    return;
+                };
+                window.paint_quad(fill(scrollbar.thumb, color).corner_radii(THUMB_WIDTH / 2.));
+                if sidebar.read(cx).scrollbar_grab.is_some() {
+                    window.set_window_cursor_style(CursorStyle::Arrow);
+                } else {
+                    window.set_cursor_style(CursorStyle::Arrow, &hitbox);
+                }
+                let view = sidebar.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                        return;
+                    }
+                    if event.button == MouseButton::Left {
+                        view.update(cx, |this, cx| {
+                            this.scrollbar_grab = Some(scrollbar.grab(event.position.y));
+                            this.drag_scrollbar(event.position.y, cx);
+                        });
+                    }
+                    // Scrolling moves the focus no more than the wheel does.
+                    window.prevent_default();
+                    cx.stop_propagation();
+                });
+                let view = sidebar.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Bubble || view.read(cx).scrollbar_grab.is_none() {
+                        return;
+                    }
+                    view.update(cx, |this, cx| {
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            this.drag_scrollbar(event.position.y, cx);
+                        } else {
+                            // Released where the window could not see it.
+                            this.scrollbar_grab = None;
+                            cx.notify();
+                        }
+                    });
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.button == MouseButton::Left
+                        && sidebar.read(cx).scrollbar_grab.is_some()
+                    {
+                        sidebar.update(cx, |this, cx| {
+                            this.scrollbar_grab = None;
+                            cx.notify();
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
     fn render_menu(&self, menu: &ContextMenu, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let pinned = self.notes.read(cx).is_pinned(&menu.path);
@@ -1266,6 +1379,7 @@ impl Render for Sidebar {
             .child(
                 div()
                     .id("note-list")
+                    .debug_selector(|| "note-list".into())
                     .track_focus(&self.list_focus)
                     .role(Role::ListBox)
                     .aria_label("Notes")
@@ -1276,6 +1390,7 @@ impl Render for Sidebar {
                     .on_action(cx.listener(Self::focus_open_note))
                     .on_action(cx.listener(Self::rename_open_note))
                     .on_action(cx.listener(Self::delete_open_note))
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .when_some(empty_text, |list, text| {
@@ -1304,6 +1419,7 @@ impl Render for Sidebar {
                             .pb_2()
                             .track_scroll(&self.scroll),
                         )
+                        .child(self.render_scrollbar(&theme, cx))
                     }),
             )
             .child(

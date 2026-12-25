@@ -28,7 +28,9 @@ thousands of notes and be fully usable from the keyboard.
 - Ctrl+N, Ctrl+P and Ctrl+Shift+F are handled on the window root so they work from anywhere.
 
 ## Consequences
-- No scrollbar yet: GPUI 0.2.2 has none built in; wheel and keyboard scrolling work.
+- GPUI has no scrollbar built in. The list went without one up to 1.4.0; it now paints the same
+  one as the note (`scrollbar.rs`) over the right end of its rows, left of the resize strip, while
+  the list does not fit.
 - Times use 24-hour `HH:MM` and English month/day names regardless of the Windows locale.
 - Tests locate rows with `debug_selector`s (`note:<title>`, `hit:<title>`, `group:<label>`).
   GPUI never clears recorded debug bounds, so they prove an element was drawn, not that it is
